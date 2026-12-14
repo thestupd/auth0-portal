@@ -1,0 +1,252 @@
+import { and, asc, eq } from "drizzle-orm";
+import { type Context, Hono } from "hono";
+import { groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
+import { P } from "../../shared/permissions";
+import { audit } from "../audit";
+import type { LogEvent } from "../auth0";
+import { type AppEnv, requirePermission } from "../context";
+import { parseExpiry } from "../policy";
+import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
+import { bad, bool, jsonBody, strList } from "../validate";
+import { ADMIN_ROLE } from "./roles";
+
+const route = new Hono<AppEnv>();
+
+route.get("/", requirePermission(P.usersRead), async (c) => {
+  const q = c.req.query("q") ?? "";
+  const page = Math.max(0, Number(c.req.query("page") ?? 0) || 0);
+  const res = await c.get("auth0").searchUsers(q, page);
+  return c.json({
+    total: res.total,
+    page,
+    users: res.users.map((u) => ({
+      userId: u.user_id,
+      email: u.email ?? null,
+      name: u.name ?? null,
+      picture: u.picture ?? null,
+      blocked: Boolean(u.blocked),
+      lastLogin: u.last_login ?? null,
+      groups: u.app_metadata?.groups ?? [],
+    })),
+  });
+});
+
+/** Full access picture for one user: profile, groups, direct and effective roles, permissions. */
+export async function userAccess(c: Context<AppEnv>, userId: string) {
+  const auth0 = c.get("auth0");
+  const db = c.get("db");
+  const [[memberOf, direct, viaGroups], user, roles, perms] = await Promise.all([
+    db.batch([
+      db
+        .select({
+          id: groups.id,
+          name: groups.name,
+          isOwner: groupMembers.isOwner,
+          expiresAt: groupMembers.expiresAt,
+        })
+        .from(groups)
+        .innerJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+        .where(eq(groupMembers.userId, userId))
+        .orderBy(asc(groups.name)),
+      db
+        .select({ roleId: userRoles.roleId, expiresAt: userRoles.expiresAt })
+        .from(userRoles)
+        .where(eq(userRoles.userId, userId)),
+      db
+        .select({ roleId: groupRoles.roleId, group: groups.name })
+        .from(groupRoles)
+        .innerJoin(groupMembers, eq(groupMembers.groupId, groupRoles.groupId))
+        .innerJoin(groups, eq(groups.id, groupRoles.groupId))
+        .where(and(eq(groupMembers.userId, userId), activeMember)),
+    ]),
+    auth0.user(userId),
+    auth0.userRoles(userId),
+    auth0.userPermissions(userId),
+  ]);
+  const directIds = new Set(direct.map((r) => r.roleId));
+  return {
+    userId: user.user_id,
+    email: user.email ?? null,
+    name: user.name ?? null,
+    picture: user.picture ?? null,
+    blocked: Boolean(user.blocked),
+    lastLogin: user.last_login ?? null,
+    createdAt: user.created_at ?? null,
+    connection: user.identities?.[0]?.connection ?? null,
+    groups: memberOf,
+    apps: user.app_metadata?.apps ?? [],
+    roles: roles
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        direct: directIds.has(r.id),
+        viaGroups: viaGroups.filter((g) => g.roleId === r.id).map((g) => g.group),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    directRoleIds: [...directIds],
+    directRoles: direct,
+    permissions: perms
+      .map((p) => ({ app: p.resource_server_identifier.replace(/^api:\/\//, ""), value: p.permission_name }))
+      .sort((a, b) => `${a.app}/${a.value}`.localeCompare(`${b.app}/${b.value}`)),
+  };
+}
+
+route.get("/:id", requirePermission(P.usersRead), async (c) => c.json(await userAccess(c, c.req.param("id"))));
+
+route.patch("/:id", requirePermission(P.usersWrite), async (c) => {
+  const id = c.req.param("id");
+  const blocked = bool(await jsonBody(c), "blocked") ?? bad("blocked is required");
+  if (blocked && id === c.get("caller").sub) bad("You cannot block yourself");
+  await c.get("auth0").call("PATCH", `users/${encodeURIComponent(id)}`, { blocked });
+  await audit(c, blocked ? "user.block" : "user.unblock", "user", id);
+  return c.json(await userAccess(c, id));
+});
+
+/**
+ * Replaces the user's direct role grants (group roles are unaffected).
+ * Body: { roleIds: string[], expires?: { [roleId]: "2027-01-31" | ISO date-time | null } }.
+ * A role kept without an `expires` entry keeps its current end date.
+ */
+route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
+  const id = c.req.param("id");
+  const body = await jsonBody(c);
+  const roleIds = strList(body, "roleIds") ?? bad("roleIds is required");
+  const expires = (body.expires ?? {}) as Record<string, unknown>;
+  if (typeof expires !== "object" || Array.isArray(expires)) bad("expires must be an object");
+  const auth0 = c.get("auth0");
+  const db = c.get("db");
+  await auth0.user(id); // 404s for unknown users
+  const known = new Set((await auth0.roles()).map((r) => r.id));
+  for (const r of roleIds) if (!known.has(r)) bad(`Unknown role ${r}`);
+
+  const rows = await db.select().from(userRoles).where(eq(userRoles.userId, id));
+  const before = rows.map((r) => r.roleId);
+  const prevExpiry = new Map(rows.map((r) => [r.roleId, r.expiresAt]));
+  const expiryOf = (roleId: string) => {
+    if (!(roleId in expires)) return prevExpiry.get(roleId) ?? null;
+    try {
+      return parseExpiry(expires[roleId]);
+    } catch (e) {
+      return bad(`End date ${(e as Error).message}`);
+    }
+  };
+  const next = roleIds.map((roleId) => ({ userId: id, roleId, expiresAt: expiryOf(roleId) }));
+  await db.batch([
+    db.delete(userRoles).where(eq(userRoles.userId, id)),
+    ...next.map((v) => db.insert(userRoles).values(v)),
+  ]);
+  await reconcileUser(db, auth0, id);
+  await audit(c, "user.roles.set", "user", id, {
+    added: roleIds.filter((r) => !before.includes(r)),
+    removed: before.filter((r) => !roleIds.includes(r)),
+    expires: Object.fromEntries(next.filter((v) => v.expiresAt).map((v) => [v.roleId, v.expiresAt])),
+  });
+  return c.json(await userAccess(c, id));
+});
+
+/** Re-applies the portal's view of this user to Auth0 (e.g. after a failed sync). */
+route.post("/:id/sync", requirePermission(P.rolesAssign), async (c) => {
+  const id = c.req.param("id");
+  const result = await reconcileUser(c.get("db"), c.get("auth0"), id);
+  await audit(c, "user.sync", "user", id, result);
+  return c.json(await userAccess(c, id));
+});
+
+/**
+ * Offboarding in one step: removes every group membership, direct role and pending
+ * invite, syncs Auth0 (no roles, no apps), blocks the account and signs it out of
+ * every session. Each step's outcome is returned and audited.
+ */
+route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), async (c) => {
+  const id = c.req.param("id");
+  if (id === c.get("caller").sub) bad("You cannot offboard yourself");
+  const db = c.get("db");
+  const auth0 = c.get("auth0");
+  const user = await auth0.user(id);
+
+  const admin = (await auth0.roles()).find((r) => r.name === ADMIN_ROLE);
+  if (admin) {
+    const admins = await usersOfRoles(db, [admin.id]);
+    if (admins.includes(id) && admins.length === 1)
+      bad("This is the only administrator. Make someone else administrator first.");
+  }
+
+  const [memberships, grants] = await db.batch([
+    db.delete(groupMembers).where(eq(groupMembers.userId, id)).returning({ groupId: groupMembers.groupId }),
+    db.delete(userRoles).where(eq(userRoles.userId, id)).returning({ roleId: userRoles.roleId }),
+  ]);
+  const invited = user.email
+    ? await db
+        .delete(invites)
+        .where(eq(invites.email, user.email.toLowerCase()))
+        .returning({ groupId: invites.groupId })
+    : [];
+  const problems: string[] = [];
+  try {
+    await reconcileUser(db, auth0, id);
+  } catch (e) {
+    problems.push(`Auth0 sync: ${(e as Error).message}`);
+  }
+  try {
+    await auth0.call("PATCH", `users/${encodeURIComponent(id)}`, { blocked: true });
+  } catch (e) {
+    problems.push(`Block: ${(e as Error).message}`);
+  }
+  problems.push(...(await auth0.revokeSessions(id)));
+  await audit(c, "user.offboard", "user", id, {
+    email: user.email ?? null,
+    groups: memberships.map((m) => m.groupId),
+    roles: grants.map((g) => g.roleId),
+    invites: invited.length,
+    problems,
+  });
+  return c.json({
+    removedGroups: memberships.length,
+    removedRoles: grants.length,
+    removedInvites: invited.length,
+    problems,
+    user: await userAccess(c, id),
+  });
+});
+
+const LOG_TYPES: Record<string, { label: string; outcome: "ok" | "fail" | "info" }> = {
+  s: { label: "Signed in", outcome: "ok" },
+  ssa: { label: "Silent sign-in", outcome: "ok" },
+  seacft: { label: "Code exchanged", outcome: "info" },
+  sertft: { label: "Token refreshed", outcome: "info" },
+  slo: { label: "Signed out", outcome: "info" },
+  f: { label: "Sign-in failed", outcome: "fail" },
+  fp: { label: "Wrong password", outcome: "fail" },
+  fu: { label: "Unknown user", outcome: "fail" },
+  fsa: { label: "Silent sign-in failed", outcome: "fail" },
+  fertft: { label: "Token refresh failed", outcome: "fail" },
+  feacft: { label: "Code exchange failed", outcome: "fail" },
+  limit_wc: { label: "Blocked IP", outcome: "fail" },
+  ss: { label: "Signed up", outcome: "ok" },
+};
+
+/** Sign-in history from Auth0 logs, simplified for display. */
+export function toActivity(events: LogEvent[]) {
+  return events.map((e) => {
+    const t = LOG_TYPES[e.type] ?? { label: e.type, outcome: "info" as const };
+    const place = [e.location_info?.city_name, e.location_info?.country_name].filter(Boolean).join(", ");
+    return {
+      id: e.log_id ?? `${e.date}-${e.type}`,
+      at: e.date,
+      label: t.label,
+      outcome: t.outcome,
+      app: e.client_name ?? null,
+      user: e.user_name ?? e.user_id ?? null,
+      userId: e.user_id ?? null,
+      description: e.description ?? null,
+      ip: e.ip ?? null,
+      place: place || null,
+    };
+  });
+}
+
+route.get("/:id/activity", requirePermission(P.usersRead), async (c) =>
+  c.json(toActivity(await c.get("auth0").userLogs(c.req.param("id")))),
+);
+
+export default route;

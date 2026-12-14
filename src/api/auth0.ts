@@ -1,0 +1,205 @@
+/**
+ * Minimal Auth0 Management API client (plain fetch, Workers friendly).
+ * Uses the Management M2M app's client-credentials token, cached per isolate.
+ */
+import { HTTPException } from "hono/http-exception";
+
+// `Env` (Worker bindings) is the global type generated from cloudflare.config.ts into .cloudflare/types.
+
+export type Scope = { value: string; description?: string };
+export type ResourceServer = { id: string; name: string; identifier: string; scopes?: Scope[]; is_system?: boolean };
+export type Client = {
+  client_id: string;
+  name: string;
+  description?: string;
+  app_type?: string;
+  callbacks?: string[];
+  allowed_logout_urls?: string[];
+  client_metadata?: Record<string, string>;
+  logo_uri?: string;
+};
+export type Role = { id: string; name: string; description?: string };
+export type RolePermission = { permission_name: string; resource_server_identifier: string; description?: string };
+export type User = {
+  user_id: string;
+  email?: string;
+  email_verified?: boolean;
+  name?: string;
+  picture?: string;
+  blocked?: boolean;
+  last_login?: string;
+  logins_count?: number;
+  created_at?: string;
+  app_metadata?: { groups?: string[]; apps?: string[] };
+  identities?: { connection: string }[];
+};
+
+export type LogEvent = {
+  log_id?: string;
+  date: string;
+  type: string;
+  description?: string;
+  client_id?: string;
+  client_name?: string;
+  connection?: string;
+  ip?: string;
+  user_id?: string;
+  user_name?: string;
+  user_agent?: string;
+  location_info?: { city_name?: string; country_name?: string };
+};
+
+let cached: { token: string; exp: number; key: string } | null = null;
+
+export class Auth0 {
+  constructor(private env: Env) {}
+
+  private async token() {
+    const key = this.env.AUTH0_MGMT_CLIENT_ID;
+    if (cached && cached.key === key && cached.exp > Date.now() + 60_000) return cached.token;
+    const res = await fetch(`https://${this.env.AUTH0_DOMAIN}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "client_credentials",
+        client_id: this.env.AUTH0_MGMT_CLIENT_ID,
+        client_secret: this.env.AUTH0_MGMT_CLIENT_SECRET,
+        audience: `https://${this.env.AUTH0_DOMAIN}/api/v2/`,
+      }),
+    });
+    const body = (await res.json()) as { access_token?: string; expires_in?: number; error_description?: string };
+    if (!body.access_token)
+      throw new HTTPException(502, { message: `Auth0 management token: ${body.error_description}` });
+    cached = { token: body.access_token, exp: Date.now() + (body.expires_in ?? 3600) * 1000, key };
+    return cached.token;
+  }
+
+  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`https://${this.env.AUTH0_DOMAIN}/api/v2/${path}`, {
+        method,
+        headers: { authorization: `Bearer ${await this.token()}`, "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (res.status === 429 && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+        continue;
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        let message = text;
+        try {
+          message = (JSON.parse(text) as { message?: string }).message ?? text;
+        } catch {}
+        const status = res.status === 404 ? 404 : res.status === 409 ? 409 : res.status === 400 ? 400 : 502;
+        throw new HTTPException(status, { message: `Auth0: ${message}` });
+      }
+      return (text ? JSON.parse(text) : null) as T;
+    }
+  }
+
+  /** Reads every page of a page/per_page list endpoint. */
+  async all<T>(path: string, key: string): Promise<T[]> {
+    const out: T[] = [];
+    const sep = path.includes("?") ? "&" : "?";
+    for (let page = 0; ; page++) {
+      const res = await this.call<Record<string, T[]>>(
+        "GET",
+        `${path}${sep}per_page=100&page=${page}&include_totals=true`,
+      );
+      const items = res[key] ?? [];
+      out.push(...items);
+      if (items.length < 100) return out;
+    }
+  }
+
+  // --- resource servers (applications) ---
+  resourceServers = () => this.all<ResourceServer>("resource-servers", "resource_servers");
+  clients = () =>
+    this.all<Client>(
+      "clients?fields=client_id,name,description,app_type,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
+      "clients",
+    );
+
+  // --- roles ---
+  roles = () => this.all<Role>("roles", "roles");
+  role = (id: string) => this.call<Role>("GET", `roles/${encodeURIComponent(id)}`);
+  rolePermissions = (id: string) =>
+    this.all<RolePermission>(`roles/${encodeURIComponent(id)}/permissions`, "permissions");
+
+  // --- users ---
+  user = (id: string) => this.call<User>("GET", `users/${encodeURIComponent(id)}`);
+  userRoles = (id: string) => this.all<Role>(`users/${encodeURIComponent(id)}/roles`, "roles");
+  userPermissions = (id: string) =>
+    this.all<RolePermission>(`users/${encodeURIComponent(id)}/permissions`, "permissions");
+  usersByEmail = (email: string) => this.call<User[]>("GET", `users-by-email?email=${encodeURIComponent(email)}`);
+
+  /** Users holding a role directly in Auth0. */
+  roleUsers = (id: string) => this.all<User>(`roles/${encodeURIComponent(id)}/users`, "users");
+
+  /** Every user matching a Lucene query (Auth0 caps search results at 1000). */
+  async searchAllUsers(q: string, fields = "user_id,email"): Promise<User[]> {
+    const out: User[] = [];
+    for (let page = 0; page < 10; page++) {
+      const params = new URLSearchParams({ search_engine: "v3", per_page: "100", page: String(page), q, fields });
+      const res = await this.call<User[]>("GET", `users?${params}`);
+      out.push(...res);
+      if (res.length < 100) break;
+    }
+    return out;
+  }
+
+  /** Newest first. */
+  userLogs = (id: string, take = 30) =>
+    this.call<LogEvent[]>("GET", `users/${encodeURIComponent(id)}/logs?per_page=${take}&page=0&sort=date:-1`);
+  clientLogs = (clientId: string, take = 30) =>
+    this.call<LogEvent[]>(
+      "GET",
+      `logs?${new URLSearchParams({ q: `client_id:"${clientId}"`, per_page: String(take), page: "0", sort: "date:-1" })}`,
+    );
+
+  /** Signs the user out everywhere: ends Auth0 sessions and revokes refresh tokens. */
+  async revokeSessions(id: string) {
+    const path = `users/${encodeURIComponent(id)}`;
+    const errors: string[] = [];
+    for (const sub of ["sessions", "refresh-tokens"]) {
+      try {
+        await this.call("DELETE", `${path}/${sub}`);
+      } catch (e) {
+        errors.push(`${sub}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return errors;
+  }
+
+  async searchUsers(q: string, page: number) {
+    const query = q.trim() ? `email:*${escapeLucene(q.trim())}* OR name:*${escapeLucene(q.trim())}*` : "";
+    const params = new URLSearchParams({
+      search_engine: "v3",
+      per_page: "50",
+      page: String(page),
+      include_totals: "true",
+      sort: "email:1",
+      fields: "user_id,email,name,picture,blocked,last_login,logins_count,app_metadata",
+    });
+    if (query) params.set("q", query);
+    return this.call<{ users: User[]; total: number }>("GET", `users?${params}`);
+  }
+
+  /** Looks up many users by id in one search call. Unknown ids are skipped. */
+  async usersById(ids: string[]): Promise<Map<string, User>> {
+    const map = new Map<string, User>();
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const q = `user_id:(${chunk.map((id) => `"${id.replace(/"/g, '\\"')}"`).join(" OR ")})`;
+      const res = await this.call<User[]>(
+        "GET",
+        `users?search_engine=v3&per_page=50&fields=user_id,email,name,picture,blocked&q=${encodeURIComponent(q)}`,
+      );
+      for (const u of res) map.set(u.user_id, u);
+    }
+    return map;
+  }
+}
+
+const escapeLucene = (s: string) => s.replace(/([+\-&|!(){}[\]^"~*?:\\/ ])/g, "\\$1");

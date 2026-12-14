@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IAM portal proposal</title>
+<meta name="claude:search" content="A product proposal for an internal access management portal: three brand directions with logos, colours and type shown on a mock-up of the app, plus a phased feature roadmap. Reads like a studio pitch deck on one scrolling page, with a recommended direction and the decisions needed.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Geist:wght@400;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0f1216);--ink:light-dark(#12161c,#eef0f2);--soft:light-dark(#5b6470,#a3abb5);
+  --stone:light-dark(#efede9,#1a1f25);--line:light-dark(#e2e0db,#2a3038);
+  --hero:#12161c;--accent:#ff4a1c;--card:light-dark(#ffffff,#151a20)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.08;margin:0;font-weight:600;letter-spacing:-.01em}
+h1{font-size:clamp(32px,4.6vw,52px)}h2{font-size:clamp(26px,3vw,36px)}h3{font-size:18px}
+p{margin:0}code{font:13px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.band{padding-block:clamp(32px,5vw,72px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+/* hero */
+.hero{background:var(--hero);color:#eef0f2}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero .kick{color:#ff8a6b;font-weight:600;font-size:15px;margin-bottom:14px}
+.hero .lead{font-size:18px;color:#c9ced5;margin-top:18px;max-width:60ch}
+.asks{margin:26px 0 0;padding:0;list-style:none;display:grid;gap:10px}
+.asks li{display:flex;gap:10px;align-items:flex-start;font-size:15px;color:#dfe3e8}
+.asks b{color:#fff}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-top:8px}
+@media(max-width:860px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+/* app mock */
+.mock{--m-ink:#12161c;--m-acc:#ff4a1c;--m-side:#12161c;--m-bg:#f6f5f2;--m-font:"Instrument Sans";
+  border-radius:14px;overflow:hidden;background:var(--m-bg);color:#12161c;box-shadow:0 30px 60px -20px rgba(0,0,0,.55);
+  display:grid;grid-template-columns:150px minmax(0,1fr);font-family:var(--m-font),system-ui,sans-serif;font-size:12px}
+.mock aside{background:var(--m-side);color:#cfd4da;padding:14px 10px;display:grid;align-content:start;gap:3px}
+.mock .brand{display:flex;gap:7px;align-items:center;color:#fff;font-weight:600;font-size:13px;margin:0 4px 12px}
+.mock .brand svg{width:22px;height:22px}
+.mock nav span{display:block;padding:6px 8px;border-radius:7px}
+.mock nav .on{background:rgba(255,255,255,.1);color:#fff}
+.mock main{padding:16px 18px;display:grid;gap:12px;align-content:start}
+.mock .hd{font-size:17px;font-weight:600}
+.mock .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.mock .tile{background:#fff;border:1px solid #e6e3de;border-radius:9px;padding:9px;display:flex;gap:8px;align-items:center}
+.mock .ic{width:26px;height:26px;border-radius:7px;background:var(--m-ink);color:#fff;display:grid;place-items:center;font-weight:700;font-size:11px;flex:none}
+.mock .sub{color:#6b7280;font-size:10.5px}
+.mock .req{background:#fff;border:1px solid #e6e3de;border-radius:9px;padding:10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mock .btn{background:var(--m-acc);color:#fff;border-radius:7px;padding:5px 9px;font-weight:600;white-space:nowrap}
+.mock .ghost{border:1px solid #d8d4ce;border-radius:7px;padding:5px 9px;white-space:nowrap}
+.mock .pill{font-size:10px;background:#fff0eb;color:#b4300f;border-radius:5px;padding:1px 6px;font-weight:600}
+@media(max-width:520px){.mock{grid-template-columns:minmax(0,1fr)}.mock aside{display:none}}
+/* section nav */
+.toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.toc .wrap{display:flex;gap:4px;padding:10px max(5vw,16px);overflow-x:auto}
+.toc a{flex:none;color:var(--soft);text-decoration:none;padding:8px 12px;border-radius:8px;font-size:15px;min-height:40px;display:flex;align-items:center}
+.toc a:hover,.toc a:focus-visible{background:var(--stone);color:var(--ink)}
+.sec-hd{display:grid;gap:10px;margin-bottom:28px;max-width:72ch}
+.sec-hd p{color:var(--soft)}
+.stone{background:var(--stone)}
+/* directions */
+.dirs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:980px){.dirs{grid-template-columns:minmax(0,1fr)}}
+.dir{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid}
+.dir.rec{border:2px solid var(--accent)}
+.dir .face{padding:22px;display:grid;gap:14px;align-content:start;color:#fff;min-height:200px}
+.dir .logo{display:flex;align-items:center;gap:12px;font-size:26px;font-weight:600}
+.dir .logo svg{width:44px;height:44px;flex:none}
+.dir .idea{font-size:15px;opacity:.85}
+.dir .body{padding:18px 22px 22px;display:grid;gap:14px}
+.sw{display:flex;gap:8px;flex-wrap:wrap}
+.sw span{display:grid;gap:4px;font-size:13px;color:var(--soft)}
+.sw i{display:block;width:52px;height:36px;border-radius:8px;border:1px solid var(--line)}
+.tag{display:inline-block;background:var(--accent);color:#fff;font-size:13px;font-weight:600;border-radius:6px;padding:2px 8px}
+.dir dl{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:6px 10px;margin:0;font-size:15px}
+.dir dt{color:var(--soft)}.dir dd{margin:0}
+.minimock{border-radius:10px;overflow:hidden;font-size:11px}
+/* system */
+.sys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:860px){.sys{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:grid;gap:16px;align-content:start}
+.tokens{display:grid;gap:10px}
+.tok{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center}
+.tok i{width:44px;height:44px;border-radius:10px;border:1px solid var(--line)}
+.tok small{color:var(--soft);font-size:14px;display:block}
+.scale{display:grid;gap:8px}
+.scale div{display:flex;justify-content:space-between;gap:12px;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px}
+.scale span:last-child{color:var(--soft);font-size:13px;white-space:nowrap}
+.where{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.where div{background:var(--stone);border-radius:10px;padding:12px;font-size:15px}
+.where b{display:block}
+.where p{color:var(--soft);font-size:14px}
+.voice{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.voice li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;font-size:15px}
+.voice s{color:var(--soft)}
+.logos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.logos div{border-radius:12px;display:grid;place-items:center;padding:18px 8px;gap:8px;font-size:13px}
+.logos svg{width:48px;height:48px}
+/* roadmap */
+.shipped{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:26px}
+.shipped span{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px}
+.shipped span::before{content:"✓ ";color:#1f9d55;font-weight:700}
+.phases{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:980px){.phases{grid-template-columns:minmax(0,1fr)}}
+.phase{display:grid;gap:12px;align-content:start}
+.phase>header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-bottom:3px solid var(--ink);padding-bottom:10px}
+.phase.now>header{border-color:var(--accent)}
+.phase>header span{color:var(--soft);font-size:14px}
+.feat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px}
+.feat header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.feat p{color:var(--soft);font-size:15px}
+.size{flex:none;font-size:13px;font-weight:600;border-radius:6px;padding:2px 7px;background:var(--stone)}
+.feat .how{font-size:14px;color:var(--ink);border-top:1px dashed var(--line);padding-top:8px}
+.note{color:var(--soft);font-size:14px;margin-top:18px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.list{margin:0;padding-left:20px;display:grid;gap:10px}
+.list li::marker{color:var(--accent)}
+.decide{display:grid;gap:10px;counter-reset:d}
+.decide label{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer;min-height:44px}
+.decide input{width:20px;height:20px;accent-color:var(--accent);flex:none;margin-top:2px}
+.decide small{display:block;color:var(--soft);font-size:14px}
+a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+footer{color:var(--soft);font-size:14px}
+</style>
+</head>
+<body>
+
+<section class="band hero">
+  <div class="wrap">
+    <div>
+      <p class="kick">Proposal · IAM portal, next version</p>
+      <h1>Call it Gatehouse, give it one clear look, and let people ask for access themselves</h1>
+      <p class="lead">The portal already manages users, groups, roles and permissions. The next step is making it feel like a product people trust, and removing the admin bottleneck: today every grant waits for an administrator.</p>
+      <ul class="asks">
+        <li><span class="dot"></span><span><b>Brand:</b> adopt direction A, "Gatehouse": ink, white and one vermilion accent, Instrument Sans, an arch mark. Same look on the Auth0 sign-in page.</span></li>
+        <li><span class="dot"></span><span><b>Ship next:</b> invite by email, access requests with owner approval, and access that expires.</span></li>
+        <li><span class="dot"></span><span><b>Then:</b> access reviews, notifications, sign-in activity, and syncing groups to Cloudflare Access.</span></li>
+      </ul>
+    </div>
+    <div class="mock" aria-label="Mock-up of the portal home page in the Gatehouse brand">
+      <aside>
+        <div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#ff4a1c"/><path d="M14 36V22a10 10 0 0 1 20 0v14" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M24 26v10" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>Gatehouse</div>
+        <nav><span class="on">My apps</span><span>Requests <b style="color:#ff8a6b">2</b></span><span>Users</span><span>Groups</span><span>Roles</span><span>Applications</span><span>Audit log</span></nav>
+      </aside>
+      <main>
+        <div class="hd">Good morning, Thieu</div>
+        <div class="tiles">
+          <div class="tile"><span class="ic">A</span><div><b>Argo CD</b><div class="sub">argocd.stupd.dev</div></div></div>
+          <div class="tile"><span class="ic">C</span><div><b>Cloudflare Access</b><div class="sub">Zero Trust</div></div></div>
+          <div class="tile"><span class="ic">G</span><div><b>Grafana</b><div class="sub">Dashboards</div></div></div>
+          <div class="tile"><span class="ic">J</span><div><b>Judge System</b><div class="sub">Request access</div></div></div>
+        </div>
+        <div class="req"><div><b>Minh asked to join platform-team</b><div class="sub">"Need Argo CD for the release" · <span class="pill">expires in 30 days</span></div></div><div style="display:flex;gap:6px"><span class="ghost">Decline</span><span class="btn">Approve</span></div></div>
+      </main>
+    </div>
+  </div>
+</section>
+
+<div class="toc"><div class="wrap">
+  <a href="#brand">Brand directions</a><a href="#system">Gatehouse system</a><a href="#features">Features</a><a href="#risks">Out of scope and risks</a><a href="#decide">Decisions</a>
+</div></div>
+
+<section class="band" id="brand">
+  <div class="wrap">
+    <div class="sec-hd">
+      <h2>Three directions, one recommended</h2>
+      <p>"IAM Portal" says what it is but not what it is like. Each direction below is a name, a mark, a palette and a typeface, shown on the same screen. Check name availability before committing: these are proposals, not cleared trademarks.</p>
+    </div>
+    <div class="dirs" id="dirs"></div>
+  </div>
+</section>
+
+<section class="band stone" id="system">
+  <div class="wrap">
+    <div class="sec-hd">
+      <h2>Gatehouse, as a working system</h2>
+      <p>Small enough to live in one CSS file in the repo. Everything in the app, the Auth0 sign-in page and emails takes from these tokens.</p>
+    </div>
+    <div class="sys">
+      <div class="panel">
+        <h3>Colour</h3>
+        <div class="tokens" id="tokens"></div>
+      </div>
+      <div class="panel">
+        <h3>Type: Instrument Sans</h3>
+        <div class="scale" id="scale"></div>
+        <h3>Mark</h3>
+        <div class="logos">
+          <div style="background:#fff;color:#12161c;border:1px solid var(--line)"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#ff4a1c"/><path d="M14 36V22a10 10 0 0 1 20 0v14M24 26v10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>On white</div>
+          <div style="background:#12161c;color:#cfd4da"><svg viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#ff4a1c"/><path d="M14 36V22a10 10 0 0 1 20 0v14M24 26v10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>On ink</div>
+          <div style="background:#fff;color:#12161c;border:1px solid var(--line)"><svg viewBox="0 0 48 48"><path d="M14 38V22a10 10 0 0 1 20 0v16M24 26v12" fill="none" stroke="#12161c" stroke-width="5" stroke-linecap="round"/></svg>One colour</div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Where it shows up</h3>
+        <div class="where" id="where"></div>
+      </div>
+      <div class="panel">
+        <h3>Voice: say what will happen</h3>
+        <ul class="voice" id="voice"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <div class="sec-hd">
+      <h2>Features: remove the admin bottleneck first</h2>
+      <p>Ordered by how much waiting they remove. Sizes are rough estimates for one developer: S is a day or two, M about a week, L two weeks or more.</p>
+    </div>
+    <div class="shipped" id="shipped"></div>
+    <div class="phases" id="phases"></div>
+    <p class="note">The Kinde-based access portal had AWS console access; it is deliberately absent here. If it comes back, use AWS IAM Identity Center rather than custom STS code.</p>
+  </div>
+</section>
+
+<section class="band stone" id="risks">
+  <div class="wrap cols">
+    <div class="panel">
+      <h3>Not proposed</h3>
+      <ul class="list">
+        <li><b>Per-record permissions</b> (who can edit document 42). That is fine-grained authorization, a separate system such as Auth0 FGA, queried by each app.</li>
+        <li><b>Password and MFA management.</b> Auth0 already does this; the portal links to it.</li>
+        <li><b>A plugin system or custom workflows.</b> Every rule stays in code, reviewed like code.</li>
+        <li><b>Multi-tenant or customer-facing use.</b> This stays an internal, first-party tool.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Risks to watch</h3>
+      <ul class="list">
+        <li><b>Auth0 Management API rate limits</b> grow with every sync. Requests and reviews add writes; batch them and keep the 207 "partial sync" path visible.</li>
+        <li><b>Expiry needs a clock.</b> Expiring access needs a scheduled Worker (cron) that runs daily and records what it removed.</li>
+        <li><b>Self-service widens who can grant.</b> Owners approving requests is delegation by design; access reviews are what keep it honest.</li>
+        <li><b>Branding the sign-in page</b> needs the logo at a public URL; serve it from the portal itself.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="decide">
+  <div class="wrap">
+    <div class="sec-hd">
+      <h2>Decisions needed</h2>
+      <p>Tick what you agree with. Nothing here is saved; it is a checklist for the conversation.</p>
+    </div>
+    <div class="decide" id="decide-list"></div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">Sample people, apps and requests in the mock-ups are illustrative. Prepared for the stupd.au.auth0.com tenant and the iam-portal repository.</div></footer>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const $ = id => document.getElementById(id);
+
+const marks = {
+  arch: (bg, fg) => `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="${bg}"/><path d="M14 36V22a10 10 0 0 1 20 0v14M24 26v10" fill="none" stroke="${fg}" stroke-width="5" stroke-linecap="round"/></svg>`,
+  ring: (bg, fg) => `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="24" fill="${bg}"/><circle cx="24" cy="24" r="11" fill="none" stroke="${fg}" stroke-width="5"/><path d="M24 13v-3" stroke="${fg}" stroke-width="5" stroke-linecap="round"/><circle cx="24" cy="24" r="3" fill="${fg}"/></svg>`,
+  shield: (bg, fg) => `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10" fill="${bg}"/><path d="M24 10l12 4v9c0 8-5 13-12 15-7-2-12-7-12-15v-9z" fill="none" stroke="${fg}" stroke-width="4" stroke-linejoin="round"/></svg>`,
+};
+
+const dirs = [
+  { key: "A", name: "Gatehouse", rec: true, mark: marks.arch("#ff4a1c", "#fff"), face: "#12161c",
+    idea: "The building at the entrance that decides who gets in. Calm, solid, not a security cliché.",
+    font: "Instrument Sans", colours: [["#12161c", "Ink"], ["#ffffff", "White"], ["#efede9", "Stone"], ["#ff4a1c", "Vermilion"]],
+    why: "Distinct from Auth0 and Cloudflare, works in one colour, and the arch reads at favicon size.",
+    side: "#12161c", acc: "#ff4a1c", bg: "#f6f5f2" },
+  { key: "B", name: "Keyring", mark: marks.ring("#2340ff", "#fff"), face: "#2340ff",
+    idea: "Everything you can open, on one ring. Friendly, a little playful.",
+    font: "Geist", colours: [["#2340ff", "Cobalt"], ["#ffffff", "White"], ["#0b1020", "Night"], ["#ffcf3f", "Yellow"]],
+    why: "Warmest of the three, but \"keyring\" is common in software names, so harder to search for.",
+    side: "#0b1020", acc: "#2340ff", bg: "#f5f6fb" },
+  { key: "C", name: "Stupd Access", mark: marks.shield("#111111", "#fff"), face: "#111111",
+    idea: "No new name: the organisation's name plus what it does. Plain and formal.",
+    font: "Inter", colours: [["#111111", "Black"], ["#ffffff", "White"], ["#f2f2f2", "Grey"], ["#e8251a", "Red"]],
+    why: "Zero naming risk and instantly clear, but forgettable, and the shield is what every security tool uses.",
+    side: "#111111", acc: "#e8251a", bg: "#f7f7f7" },
+];
+
+const mini = d => `<div class="mock minimock" style="--m-side:${d.side};--m-acc:${d.acc};--m-ink:${d.side};--m-bg:${d.bg};--m-font:'${d.font}'">
+  <aside><div class="brand">${d.mark}${esc(d.name)}</div><nav><span class="on">My apps</span><span>Groups</span><span>Roles</span></nav></aside>
+  <main><div class="hd">My apps</div><div class="tiles"><div class="tile"><span class="ic">A</span><div><b>Argo CD</b></div></div><div class="tile"><span class="ic">C</span><div><b>Cloudflare</b></div></div></div>
+  <div style="display:flex;gap:6px"><span class="btn">Request access</span><span class="ghost">Cancel</span></div></main></div>`;
+
+$("dirs").innerHTML = dirs.map(d => `
+  <article class="dir${d.rec ? " rec" : ""}">
+    <div class="face" style="background:${d.face};font-family:'${d.font}',system-ui,sans-serif">
+      <div class="logo">${d.mark}<span>${esc(d.name)}</span></div>
+      <p class="idea">${esc(d.idea)}</p>
+    </div>
+    <div class="body">
+      <div>${d.rec ? '<span class="tag">Recommended</span> ' : ""}<b>Direction ${d.key}</b></div>
+      <div class="sw">${d.colours.map(([hex, n]) => `<span><i style="background:${hex}"></i>${esc(n)}</span>`).join("")}</div>
+      <dl><dt>Type</dt><dd style="font-family:'${d.font}',system-ui">${esc(d.font)}: Aa Bb 123</dd><dt>Verdict</dt><dd>${esc(d.why)}</dd></dl>
+      ${mini(d)}
+    </div>
+  </article>`).join("");
+
+$("tokens").innerHTML = [
+  ["#12161c", "Ink", "Text, sidebar, primary buttons", "--gh-ink"],
+  ["#ffffff", "White", "Page and cards", "--gh-white"],
+  ["#efede9", "Stone", "Quiet surfaces, hovers, empty states", "--gh-stone"],
+  ["#ff4a1c", "Vermilion", "One accent: the mark, approvals, focus. Never for errors", "--gh-accent"],
+  ["#d92d20", "Red", "Errors and destructive actions only", "--gh-danger"],
+  ["#1f9d55", "Green", "Granted, active, success", "--gh-ok"],
+].map(([hex, n, use, v]) => `<div class="tok"><i style="background:${hex}"></i><div><b>${esc(n)}</b><small>${esc(use)}</small></div><code>${esc(v)} ${esc(hex)}</code></div>`).join("");
+
+$("scale").innerHTML = [
+  ["Page title", 28, 600], ["Section title", 18, 600], ["Body", 15, 400], ["Labels and table text", 13, 500],
+].map(([n, px, w]) => `<div><span style="font-size:${px}px;font-weight:${w}">${esc(n)}</span><span>${px}px · ${w}</span></div>`).join("");
+
+$("where").innerHTML = [
+  ["The app", "Sidebar in ink, accent on the mark and approve buttons."],
+  ["Auth0 sign-in", "Logo and colours set through Auth0 branding, so sign-in looks like the portal."],
+  ["Browser tab", "Arch favicon in vermilion; one colour at 16px."],
+  ["Emails and Slack", "Same mark and voice for requests, approvals and expiry warnings."],
+].map(([t, d]) => `<div><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join("");
+
+$("voice").innerHTML = [
+  ["Error 403: forbidden", "Only group owners can change members"],
+  ["Operation successful", "Minh added to platform-team"],
+  ["Are you sure?", "Delete platform-team? 6 people lose its roles."],
+  ["Invalid input", "Group names use lowercase letters, numbers and dashes"],
+].map(([no, yes]) => `<li><s>${esc(no)}</s><span>${esc(yes)}</span></li>`).join("");
+
+$("shipped").innerHTML = ["Users, groups, roles, permissions", "Group owners", "Per-app access gate", "groups claim", "Audit log", "App launcher", "Auto sign-in, no consent", "One-time admin claim"]
+  .map(s => `<span>${esc(s)}</span>`).join("");
+
+const phases = [
+  { id: "now", title: "Now", when: "next 2 to 4 weeks", items: [
+    ["Invite by email", "S", "Add someone to a group before their first sign-in. Today they must sign in first, then be added: the most common friction.", "A pending_members table keyed by email; the portal applies it when that person first opens the portal."],
+    ["Access requests", "M", "People ask to join a group from My apps, with a reason. Owners approve or decline from a Requests inbox.", "requests table, a Requests page, approve = add member + audit. Shown in the hero mock-up."],
+    ["Expiring access", "M", "Memberships and direct roles with an end date, for contractors and temporary elevation.", "expires_at column, a daily scheduled Worker that removes and reconciles, a warning 7 days before."],
+    ["Brand rollout", "S", "Apply the chosen direction to the app, favicon and Auth0 sign-in page.", "Tokens in styles.css, a Logo component, Auth0 branding set by the bootstrap script."],
+  ]},
+  { id: "next", title: "Next", when: "the quarter after", items: [
+    ["Access reviews", "M", "Every quarter, owners confirm or remove each member. Anything not confirmed in time expires.", "A review campaign record per group, a checklist page, results in the audit log."],
+    ["Notifications", "S", "Email or Slack when you are added, a request needs you, or access is about to expire.", "A Slack webhook first; email through a provider later."],
+    ["Sign-in activity", "M", "Who signed in to which app and when, on the user and app pages; failed and denied sign-ins too.", "Auth0 log stream into D1, kept for 90 days."],
+    ["Cloudflare Access sync", "M", "Keep Cloudflare Access groups in step with portal groups, so policies need no manual edits.", "Cloudflare API: write group membership on reconcile."],
+  ]},
+  { id: "later", title: "Later", when: "when needed", items: [
+    ["Directory sync", "L", "Import people and groups from Google Workspace, with leavers removed automatically.", "Scheduled pull; portal groups can be linked to a Workspace group."],
+    ["Automation API", "M", "Scoped tokens so scripts and CI can read access or open requests.", "An M2M audience for the portal API with read and request scopes only."],
+    ["Export and history", "S", "Download who-has-what as CSV, and see a group's membership on a past date.", "Rebuilt from the audit log."],
+    ["AWS access", "L", "Sign in to AWS accounts with a role chosen in the portal.", "Through AWS IAM Identity Center, not custom STS code."],
+  ]},
+];
+
+$("phases").innerHTML = phases.map(p => `
+  <section class="phase ${p.id}">
+    <header><h3>${esc(p.title)}</h3><span>${esc(p.when)}</span></header>
+    ${p.items.map(([t, s, why, how]) => `<article class="feat"><header><b>${esc(t)}</b><span class="size">${esc(s)}</span></header><p>${esc(why)}</p><div class="how">${esc(how)}</div></article>`).join("")}
+  </section>`).join("");
+
+$("decide-list").innerHTML = [
+  ["Name and brand", "Gatehouse (A), Keyring (B) or Stupd Access (C)."],
+  ["First three features", "Invite by email, access requests, expiring access."],
+  ["Who approves requests", "Group owners by default, administrators as fallback when a group has no owner."],
+  ["Default expiry", "None by default, or a maximum (for example 90 days) for direct roles."],
+  ["Notification channel", "Slack, email, or both."],
+].map(([t, d], i) => `<label for="d${i}"><input type="checkbox" id="d${i}"><span><b>${esc(t)}</b><small>${esc(d)}</small></span></label>`).join("");
+}
+</script>
+</body>
+</html>

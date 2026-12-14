@@ -1,0 +1,3 @@
+# Copy to .dev.vars for `npm run dev`. Values from auth0-permissions/management-credentials.json
+AUTH0_MGMT_CLIENT_ID=
+AUTH0_MGMT_CLIENT_SECRET=

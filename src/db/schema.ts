@@ -1,0 +1,97 @@
+/**
+ * IAM portal schema.
+ *
+ * Auth0 is the source of truth for applications (APIs), permissions, roles and
+ * the roles a user effectively holds. D1 stores only what Auth0 cannot:
+ * groups, their members/owners and roles, direct role grants, pending invites
+ * and the audit log.
+ * After any change here the portal reconciles the affected users in Auth0.
+ * User ids are Auth0 user ids (e.g. "google-oauth2|123"); role ids are Auth0 role ids.
+ * Timestamps are UTC "YYYY-MM-DD HH:MM:SS" text, comparable with current_timestamp.
+ * `expires_at` NULL means no end date; expired rows grant nothing and are
+ * removed by the scheduled job (src/api/jobs.ts).
+ */
+import { sql } from "drizzle-orm";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+const now = sql`(current_timestamp)`;
+
+export const groups = sqliteTable("groups", {
+  id: text().primaryKey(),
+  name: text().notNull().unique(),
+  description: text().notNull().default(""),
+  createdAt: text("created_at").notNull().default(now),
+  updatedAt: text("updated_at").notNull().default(now),
+});
+
+export const groupMembers = sqliteTable(
+  "group_members",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    isOwner: integer("is_owner", { mode: "boolean" }).notNull().default(false),
+    addedAt: text("added_at").notNull().default(now),
+    expiresAt: text("expires_at"),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index("group_members_user_idx").on(t.userId)],
+);
+
+export const groupRoles = sqliteTable(
+  "group_roles",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    roleId: text("role_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.roleId] }), index("group_roles_role_idx").on(t.roleId)],
+);
+
+/** Roles granted to a user directly, outside any group. */
+export const userRoles = sqliteTable(
+  "user_roles",
+  {
+    userId: text("user_id").notNull(),
+    roleId: text("role_id").notNull(),
+    expiresAt: text("expires_at"),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.roleId] }), index("user_roles_role_idx").on(t.roleId)],
+);
+
+/**
+ * Group memberships for people who have not signed in yet, keyed by lowercase email.
+ * Applied (turned into group_members rows) when that person first opens the portal
+ * with a verified email, or by the scheduled job once Auth0 knows the email.
+ */
+export const invites = sqliteTable(
+  "invites",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    email: text().notNull(),
+    isOwner: integer("is_owner", { mode: "boolean" }).notNull().default(false),
+    /** End date of the membership once applied. */
+    expiresAt: text("expires_at"),
+    invitedBy: text("invited_by"),
+    createdAt: text("created_at").notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.email] }), index("invites_email_idx").on(t.email)],
+);
+
+export const auditLog = sqliteTable(
+  "audit_log",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    at: text().notNull().default(now),
+    actorId: text("actor_id").notNull(),
+    actorEmail: text("actor_email"),
+    action: text().notNull(),
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id").notNull(),
+    detail: text({ mode: "json" }).$type<Record<string, unknown>>(),
+  },
+  (t) => [index("audit_log_at_idx").on(t.at)],
+);

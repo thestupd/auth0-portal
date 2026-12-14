@@ -1,0 +1,244 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import {
+  ACCESS_PERMISSION,
+  AUDIENCE_PREFIX,
+  audienceOf,
+  P,
+  PERMISSION_VALUE,
+  PORTAL_APP,
+  PORTAL_PERMISSIONS,
+  SLUG,
+} from "../../shared/permissions";
+import { audit } from "../audit";
+import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
+import { type AppEnv, requirePermission } from "../context";
+import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
+import { bad, jsonBody, str, urlList } from "../validate";
+import { toActivity } from "./users";
+
+export type Application = {
+  key: string;
+  name: string;
+  audience: string;
+  permissions: Scope[];
+  builtIn: boolean;
+  client: {
+    clientId: string;
+    description: string;
+    launchUrl: string;
+    callbacks: string[];
+    logoutUrls: string[];
+  } | null;
+};
+
+const toApp = (rs: ResourceServer, client?: Client): Application => {
+  const key = rs.identifier.slice(AUDIENCE_PREFIX.length);
+  return {
+    key,
+    name: rs.name,
+    audience: rs.identifier,
+    permissions: rs.scopes ?? [],
+    builtIn: key === PORTAL_APP,
+    client: client
+      ? {
+          clientId: client.client_id,
+          description: client.description ?? "",
+          launchUrl: client.client_metadata?.launch_url ?? "",
+          callbacks: client.callbacks ?? [],
+          logoutUrls: client.allowed_logout_urls ?? [],
+        }
+      : null,
+  };
+};
+
+export async function listApplications(auth0: Auth0): Promise<Application[]> {
+  const [servers, clients] = await Promise.all([auth0.resourceServers(), auth0.clients()]);
+  return servers
+    .filter((s) => s.identifier.startsWith(AUDIENCE_PREFIX))
+    .map((s) => {
+      const key = s.identifier.slice(AUDIENCE_PREFIX.length);
+      return toApp(
+        s,
+        clients.find((c) => c.client_metadata?.app_identifier === key),
+      );
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function findApp(auth0: Auth0, key: string) {
+  const servers = await auth0.resourceServers();
+  const rs = servers.find((s) => s.identifier === audienceOf(key));
+  if (!rs) throw new HTTPException(404, { message: `Application ${key} not found` });
+  const client = (await auth0.clients()).find((c) => c.client_metadata?.app_identifier === key);
+  return { rs, client };
+}
+
+type ClientFields = { description?: string; launchUrl?: string; callbacks?: string[]; logoutUrls?: string[] };
+
+const clientBody = (key: string, name: string, f: ClientFields) => ({
+  name,
+  description: f.description ?? "",
+  callbacks: f.callbacks ?? [],
+  allowed_logout_urls: f.logoutUrls ?? [],
+  client_metadata: { app_identifier: key, launch_url: f.launchUrl ?? "" },
+});
+
+async function createClient(env: Env, auth0: Auth0, key: string, name: string, f: ClientFields) {
+  const client = await auth0.call<Client>("POST", "clients", {
+    ...clientBody(key, name, f),
+    app_type: "regular_web",
+    grant_types: ["authorization_code", "refresh_token"],
+    oidc_conformant: true,
+    jwt_configuration: { alg: "RS256", lifetime_in_seconds: 36000 },
+    token_endpoint_auth_method: "client_secret_post",
+  });
+  // Enable the default sign-in connections for the new client.
+  const wanted = env.AUTH0_DEFAULT_CONNECTIONS || "google-oauth2";
+  const conns = await auth0.all<{ id: string; name: string }>(
+    "connections?fields=id,name&include_fields=true",
+    "connections",
+  );
+  for (const name of wanted
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    const conn = conns.find((x) => x.name === name);
+    if (conn)
+      await auth0.call("PATCH", `connections/${conn.id}/clients`, [{ client_id: client.client_id, status: true }]);
+  }
+  return client;
+}
+
+const route = new Hono<AppEnv>();
+
+route.get("/", requirePermission(P.applicationsRead), async (c) => c.json(await listApplications(c.get("auth0"))));
+
+route.get("/:key", requirePermission(P.applicationsRead), async (c) => {
+  const { rs, client } = await findApp(c.get("auth0"), c.req.param("key"));
+  return c.json(toApp(rs, client));
+});
+
+route.post("/", requirePermission(P.applicationsWrite), async (c) => {
+  const b = await jsonBody(c);
+  const key = str(b, "key", { required: true, pattern: SLUG }) as string;
+  const name = str(b, "name", { required: true, max: 100 }) as string;
+  const withClient = b.createClient === true;
+  const fields = {
+    description: str(b, "description", { max: 140 }),
+    launchUrl: urlList({ u: b.launchUrl ? [b.launchUrl] : [] }, "u")?.[0],
+    callbacks: urlList(b, "callbacks"),
+    logoutUrls: urlList(b, "logoutUrls"),
+  };
+  const auth0 = c.get("auth0");
+  if ((await auth0.resourceServers()).some((s) => s.identifier === audienceOf(key)))
+    bad(`Application ${key} already exists`);
+
+  const rs = await auth0.call<ResourceServer>("POST", "resource-servers", {
+    name,
+    identifier: audienceOf(key),
+    signing_alg: "RS256",
+    enforce_policies: true,
+    token_dialect: "access_token_authz",
+    // First-party apps: no consent screen.
+    skip_consent_for_verifiable_first_party_clients: true,
+    scopes: [{ value: ACCESS_PERMISSION, description: `Sign in to ${name}` }],
+  });
+  const client = withClient ? await createClient(c.env, auth0, key, name, fields) : undefined;
+  await audit(c, "application.create", "application", key, { name, client: client?.client_id });
+  return c.json(toApp(rs, client), 201);
+});
+
+route.patch("/:key", requirePermission(P.applicationsWrite), async (c) => {
+  const key = c.req.param("key");
+  const b = await jsonBody(c);
+  const auth0 = c.get("auth0");
+  const { rs, client } = await findApp(auth0, key);
+  const name = str(b, "name", { max: 100 }) ?? rs.name;
+  if (name !== rs.name) await auth0.call("PATCH", `resource-servers/${rs.id}`, { name });
+
+  const fields = {
+    description: str(b, "description", { max: 140 }) ?? client?.description ?? "",
+    launchUrl:
+      b.launchUrl === undefined
+        ? client?.client_metadata?.launch_url
+        : urlList({ u: b.launchUrl ? [b.launchUrl] : [] }, "u")?.[0],
+    callbacks: urlList(b, "callbacks") ?? client?.callbacks,
+    logoutUrls: urlList(b, "logoutUrls") ?? client?.allowed_logout_urls,
+  };
+  if (client) {
+    await auth0.call("PATCH", `clients/${client.client_id}`, clientBody(key, name, fields));
+  } else if (b.createClient === true) {
+    await createClient(c.env, auth0, key, name, fields);
+  }
+  await audit(c, "application.update", "application", key, { name, ...fields });
+  const fresh = await findApp(auth0, key);
+  return c.json(toApp(fresh.rs, fresh.client));
+});
+
+route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
+  const key = c.req.param("key");
+  if (key === PORTAL_APP) bad("The portal's own application cannot be deleted");
+  const auth0 = c.get("auth0");
+  const { rs, client } = await findApp(auth0, key);
+  // Deleting the API also removes its permissions from every role; whoever
+  // could open the app loses it from app_metadata.apps on reconcile.
+  const db = c.get("db");
+  const affected = await usersOfRoles(db, await rolesGranting(auth0, rs.identifier));
+  if (client) await auth0.call("DELETE", `clients/${client.client_id}`);
+  await auth0.call("DELETE", `resource-servers/${rs.id}`);
+  const failed = await reconcileUsers(db, auth0, affected);
+  await audit(c, "application.delete", "application", key, { reconciled: affected.length, failed });
+  return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
+});
+
+/** Recent sign-ins to this application's client (who, when, outcome). */
+route.get("/:key/activity", requirePermission(P.applicationsRead, P.usersRead), async (c) => {
+  const auth0 = c.get("auth0");
+  const { client } = await findApp(auth0, c.req.param("key"));
+  return c.json(client ? toActivity(await auth0.clientLogs(client.client_id)) : []);
+});
+
+route.get("/:key/secret", requirePermission(P.applicationsWrite), async (c) => {
+  const key = c.req.param("key");
+  const { client } = await findApp(c.get("auth0"), key);
+  if (!client) return bad("This application has no sign-in client");
+  const full = await c
+    .get("auth0")
+    .call<{ client_secret: string }>("GET", `clients/${client.client_id}?fields=client_secret&include_fields=true`);
+  await audit(c, "application.secret.view", "application", key);
+  return c.json({ clientId: client.client_id, clientSecret: full.client_secret });
+});
+
+// --- permissions ---
+route.post("/:key/permissions", requirePermission(P.applicationsWrite), async (c) => {
+  const key = c.req.param("key");
+  const b = await jsonBody(c);
+  const value = str(b, "value", { required: true, pattern: PERMISSION_VALUE }) as string;
+  const description = str(b, "description", { max: 140 }) ?? value;
+  const auth0 = c.get("auth0");
+  const { rs } = await findApp(auth0, key);
+  const scopes = rs.scopes ?? [];
+  if (scopes.some((s) => s.value === value)) bad(`Permission ${value} already exists`);
+  await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes: [...scopes, { value, description }] });
+  await audit(c, "permission.create", "application", key, { value, description });
+  return c.json({ value, description }, 201);
+});
+
+route.delete("/:key/permissions/:value", requirePermission(P.applicationsWrite), async (c) => {
+  const key = c.req.param("key");
+  const value = c.req.param("value");
+  if (value === ACCESS_PERMISSION) bad("The built-in access permission cannot be deleted");
+  if (key === PORTAL_APP && PORTAL_PERMISSIONS.some((p) => p.value === value))
+    bad("Built-in portal permissions cannot be deleted");
+  const auth0 = c.get("auth0");
+  const { rs } = await findApp(auth0, key);
+  const scopes = (rs.scopes ?? []).filter((s) => s.value !== value);
+  if (scopes.length === (rs.scopes ?? []).length)
+    throw new HTTPException(404, { message: `Permission ${value} not found` });
+  await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes });
+  await audit(c, "permission.delete", "application", key, { value });
+  return c.body(null, 204);
+});
+
+export default route;

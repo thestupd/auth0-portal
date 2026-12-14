@@ -1,0 +1,223 @@
+import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ClientOnly, createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
+import {
+  AppWindow,
+  KeyRound,
+  LayoutGrid,
+  Loader2,
+  LogOut,
+  ScrollText,
+  ShieldCheck,
+  Users,
+  UsersRound,
+} from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Toaster } from "sonner";
+import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
+import { useMe } from "@/lib/me";
+import { P, type PortalPermission } from "@/shared/permissions";
+import appCss from "../styles.css?url";
+
+export const Route = createRootRoute({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { title: "IAM Portal" },
+    ],
+    links: [{ rel: "stylesheet", href: appCss }],
+  }),
+  shellComponent: ({ children }: { children: ReactNode }) => (
+    <html lang="en">
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        {children}
+        <Scripts />
+      </body>
+    </html>
+  ),
+  component: () => (
+    <ClientOnly fallback={<Splash message="Loading" />}>
+      <Providers>
+        <Shell />
+      </Providers>
+    </ClientOnly>
+  ),
+});
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
+});
+
+type PublicConfig = { domain: string; clientId: string; audience: string };
+
+function Providers({ children }: { children: ReactNode }) {
+  const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => r.json() as Promise<PublicConfig>)
+      .then((c) =>
+        c.clientId ? setConfig(c) : setError("AUTH0_SPA_CLIENT_ID is not configured. Run `npm run bootstrap`."),
+      )
+      .catch((e) => setError(String(e)));
+  }, []);
+  if (error) return <Splash message={error} error />;
+  if (!config) return <Splash message="Loading" />;
+  return (
+    <Auth0Provider
+      domain={config.domain}
+      clientId={config.clientId}
+      authorizationParams={{ audience: config.audience, redirect_uri: window.location.origin }}
+      cacheLocation="localstorage"
+      useRefreshTokens
+      onRedirectCallback={(state) => window.history.replaceState({}, "", state?.returnTo ?? "/")}
+    >
+      <QueryClientProvider client={queryClient}>
+        <ConfirmProvider>{children}</ConfirmProvider>
+        <Toaster position="bottom-right" richColors closeButton />
+      </QueryClientProvider>
+    </Auth0Provider>
+  );
+}
+
+/** Full-screen status used while signing in or when sign-in fails. */
+function Splash({ message, error, action }: { message: string; error?: boolean; action?: ReactNode }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white">
+        <ShieldCheck className="h-6 w-6" />
+      </div>
+      <p className={cx("flex items-center gap-2 text-sm", error ? "max-w-md text-red-700" : "text-slate-500")}>
+        {!error && <Loader2 className="h-4 w-4 animate-spin" />}
+        {message}
+      </p>
+      {action}
+    </div>
+  );
+}
+
+function Shell() {
+  const { isLoading, isAuthenticated, error, loginWithRedirect, logout } = useAuth0();
+
+  // First-party app: go straight to Auth0 instead of showing a sign-in page.
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated && !error) {
+      loginWithRedirect({ appState: { returnTo: window.location.pathname + window.location.search } });
+    }
+  }, [isLoading, isAuthenticated, error, loginWithRedirect]);
+
+  if (error) {
+    // e.g. access denied by the login action, or the user cancelled at Auth0. Don't loop.
+    return (
+      <Splash
+        error
+        message={error.message}
+        action={
+          <div className="flex gap-2">
+            <Button onClick={() => loginWithRedirect()}>Try again</Button>
+            <Button variant="ghost" onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}>
+              Sign out
+            </Button>
+          </div>
+        }
+      />
+    );
+  }
+  if (isLoading || !isAuthenticated) return <Splash message="Signing you in" />;
+
+  return (
+    <div className="min-h-screen lg:pl-60">
+      <Sidebar />
+      <main className="pb-16">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+type NavItem = { to: string; label: string; icon: ReactNode; permission?: PortalPermission; ownerOk?: boolean };
+const NAV: NavItem[] = [
+  { to: "/", label: "My apps", icon: <LayoutGrid /> },
+  { to: "/users", label: "Users", icon: <Users />, permission: P.usersRead },
+  { to: "/groups", label: "Groups", icon: <UsersRound />, permission: P.groupsRead, ownerOk: true },
+  { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead },
+  { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead },
+  { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
+];
+
+function Sidebar() {
+  const { logout } = useAuth0();
+  const { data: me } = useMe();
+  const items = NAV.filter(
+    (n) =>
+      !n.permission || me?.portalPermissions.includes(n.permission) || (n.ownerOk && me?.groups.some((g) => g.isOwner)),
+  );
+  const link = (n: NavItem, compact = false) => (
+    <Link
+      key={n.to}
+      to={n.to}
+      activeOptions={{ exact: n.to === "/" }}
+      className={cx(
+        "flex items-center gap-2.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900 [&>svg]:h-4 [&>svg]:w-4",
+        compact ? "shrink-0 px-3 py-1.5" : "px-3 py-2",
+      )}
+      activeProps={{ className: "bg-slate-100 font-medium !text-slate-900" }}
+    >
+      {n.icon}
+      {n.label}
+    </Link>
+  );
+
+  return (
+    <>
+      {/* Desktop */}
+      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-slate-200 bg-white lg:flex">
+        <div className="flex items-center gap-2 px-5 py-5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white">
+            <ShieldCheck className="h-4 w-4" />
+          </div>
+          <span className="font-semibold text-slate-900">IAM Portal</span>
+        </div>
+        <nav className="flex-1 space-y-0.5 px-3">{items.map((n) => link(n))}</nav>
+        {me && (
+          <div className="flex items-center gap-2.5 border-t border-slate-200 px-4 py-3">
+            <Avatar src={me.picture} label={me.email ?? "?"} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-slate-900">{me.name ?? me.email}</p>
+              <p className="truncate text-xs text-slate-500">{me.email}</p>
+            </div>
+            <button
+              type="button"
+              title="Sign out"
+              onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white lg:hidden">
+        <div className="flex items-center justify-between px-4 py-3">
+          <span className="flex items-center gap-2 font-semibold text-slate-900">
+            <ShieldCheck className="h-5 w-5" /> IAM Portal
+          </span>
+          <button
+            type="button"
+            onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}
+            className="text-sm text-slate-500"
+          >
+            Sign out
+          </button>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-3 pb-2">{items.map((n) => link(n, true))}</nav>
+      </header>
+    </>
+  );
+}

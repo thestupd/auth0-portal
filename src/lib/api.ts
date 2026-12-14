@@ -1,0 +1,188 @@
+import { useAuth0 } from "@auth0/auth0-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { toast } from "sonner";
+import type { PortalPermission } from "@/shared/permissions";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public body?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+/** Auth0 errors that mean the session is gone and the user must sign in again. */
+const SESSION_ENDED = new Set(["login_required", "consent_required", "missing_refresh_token", "invalid_grant"]);
+
+/** fetch() against /api with the caller's access token. Re-authenticates when the session has ended. */
+export function useApi() {
+  const { getAccessTokenSilently, loginWithRedirect } = useAuth0();
+  return useCallback(
+    async <T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> => {
+      let token: string | undefined;
+      try {
+        token = await getAccessTokenSilently();
+      } catch (e) {
+        if (SESSION_ENDED.has((e as { error?: string }).error ?? "")) {
+          await loginWithRedirect({ appState: { returnTo: window.location.pathname + window.location.search } });
+        }
+        throw e;
+      }
+      const res = await fetch(`/api${path}`, {
+        method: init.method ?? "GET",
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      });
+      const text = await res.text();
+      const body = text ? JSON.parse(text) : null;
+      if (res.status === 401) {
+        await loginWithRedirect({ appState: { returnTo: window.location.pathname + window.location.search } });
+      }
+      if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText, body);
+      // 207: the change was saved but some users could not be synced to Auth0.
+      if (res.status === 207) {
+        throw new ApiError(
+          207,
+          `Saved, but ${body?.failed?.length ?? "some"} user(s) could not be updated in Auth0. Open them and press "Sync".`,
+          body,
+        );
+      }
+      return body as T;
+    },
+    [getAccessTokenSilently, loginWithRedirect],
+  );
+}
+
+export function useGet<T>(path: string | null) {
+  const api = useApi();
+  return useQuery({ queryKey: [path], queryFn: () => api<T>(path ?? ""), enabled: path !== null });
+}
+
+/**
+ * A mutation that shows a toast on success/failure and refreshes every query
+ * afterwards (the data set is small, so precise invalidation isn't worth it).
+ */
+export function useAction<V = void, R = unknown>(
+  fn: (api: ReturnType<typeof useApi>, vars: V) => Promise<R>,
+  messages: { success?: string | ((r: R, v: V) => string) } = {},
+) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: V) => fn(api, vars),
+    onSuccess: (r, v) => {
+      const m = typeof messages.success === "function" ? messages.success(r, v) : messages.success;
+      if (m) toast.success(m);
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onSettled: () => qc.invalidateQueries(),
+  });
+}
+
+// --- shapes returned by the API ---
+export type Perm = { app: string; value: string };
+export type Me = UserDetail & {
+  portalPermissions: PortalPermission[];
+  launchable: { key: string; name: string; description: string; launchUrl: string }[];
+  canClaimAdmin: boolean;
+};
+export type UserSummary = {
+  userId: string;
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+  blocked: boolean;
+  lastLogin: string | null;
+  groups: string[];
+};
+export type UserDetail = Omit<UserSummary, "groups"> & {
+  createdAt: string | null;
+  connection: string | null;
+  groups: { id: string; name: string; isOwner: boolean; expiresAt: string | null }[];
+  apps: string[];
+  roles: { id: string; name: string; direct: boolean; viaGroups: string[] }[];
+  directRoleIds: string[];
+  directRoles: { roleId: string; expiresAt: string | null }[];
+  permissions: Perm[];
+};
+export type GroupSummary = {
+  id: string;
+  name: string;
+  description: string;
+  members: number;
+  roles: number;
+  owned: boolean;
+};
+export type GroupDetail = {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  canManageMembers: boolean;
+  canEdit: boolean;
+  canAssignRoles: boolean;
+  members: {
+    userId: string;
+    email: string | null;
+    name: string | null;
+    picture: string | null;
+    isOwner: boolean;
+    addedAt: string;
+    expiresAt: string | null;
+  }[];
+  invites: { email: string; isOwner: boolean; expiresAt: string | null; createdAt: string }[];
+  roles: { id: string; name: string }[];
+};
+export type RoleSummary = { id: string; name: string; description: string; groups: number; directUsers: number };
+export type RoleDetail = {
+  id: string;
+  name: string;
+  description: string;
+  permissions: Perm[];
+  groups: { id: string; name: string }[];
+  directUsers: { userId: string; email: string | null; name: string | null }[];
+};
+export type Application = {
+  key: string;
+  name: string;
+  audience: string;
+  permissions: { value: string; description?: string }[];
+  builtIn: boolean;
+  client: {
+    clientId: string;
+    description: string;
+    launchUrl: string;
+    callbacks: string[];
+    logoutUrls: string[];
+  } | null;
+};
+export type AuditEntry = {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: Record<string, unknown> | null;
+};
+export type SyncResult = {
+  at: string;
+  actor?: string;
+  applied: boolean;
+  blockedReason?: string;
+  checked: number;
+  drift: { userId: string; email: string | null; add: string[]; remove: string[]; losesApps: string[] }[];
+  failed: { userId: string; error: string }[];
+};
+export type OffboardResult = {
+  removedGroups: number;
+  removedRoles: number;
+  removedInvites: number;
+  problems: string[];
+};
