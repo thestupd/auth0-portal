@@ -97,6 +97,14 @@ npm run deploy                           # first time: npm run build && npx cf d
 
 `.github/workflows/ci.yml` checks every push and PR (Biome, build, tsc, tests). On `main`, a passing
 build applies D1 migrations, deploys, and smoke-tests `https://$PORTAL_HOST/api/config`.
+
+`main` is protected (ruleset "Protect main"): changes go through a pull request, the `check` job
+must pass, PRs are squash-merged, and force-pushes and deletion are blocked. Merging deploys.
+
+```sh
+git switch -c my-change && git commit -am "..." && git push -u origin my-change
+gh pr create --fill && gh pr merge --squash --auto   # merges (and deploys) once check passes
+```
 GitHub settings: secret `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Workers Routes, DNS, Zone read
 on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` and `PORTAL_HOST`. The Auth0 Management
 credentials are not in GitHub: they stay on the Worker, and deploys keep them.
