@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Ban, DoorOpen, RefreshCw, UserCheck } from "lucide-react";
+import { Ban, DoorOpen, Link2, RefreshCw, Unlink, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -73,6 +73,16 @@ function UserPage() {
     success: (_, blocked) => (blocked ? "User blocked" : "User unblocked"),
   });
   const sync = useAction((api) => api(`${path}/sync`, { method: "POST" }), { success: "Synced to Auth0" });
+  const link = useAction((api, other: string) => api(`${path}/link`, { method: "POST", body: { userId: other } }), {
+    success: "Accounts linked",
+  });
+  const unlink = useAction(
+    (api, i: { provider: string; providerUserId: string }) =>
+      api(`${path}/identities/${encodeURIComponent(i.provider)}/${encodeURIComponent(i.providerUserId)}`, {
+        method: "DELETE",
+      }),
+    { success: "Sign-in method unlinked" },
+  );
 
   if (isLoading) return <PageSkeleton />;
   if (!user)
@@ -301,15 +311,129 @@ function UserPage() {
         <ActivityList items={activity.data} loading={activity.isLoading} show="app" />
       </Card>
 
-      <Card title="Account">
+      <Card
+        title="Account and sign-in methods"
+        description="One person, one account: sign-in methods with the same verified email are linked automatically on first use."
+      >
         <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[10rem_1fr]">
           <dt className="text-slate-500">User ID</dt>
           <dd className="font-mono text-xs">{user.userId}</dd>
-          <dt className="text-slate-500">Signs in with</dt>
-          <dd>{user.connection ?? "—"}</dd>
+          <dt className="text-slate-500">Email</dt>
+          <dd className="flex items-center gap-2">
+            {user.email ?? "—"}
+            {user.email && (
+              <Badge tone={user.emailVerified ? "green" : "amber"}>
+                {user.emailVerified ? "verified" : "not verified"}
+              </Badge>
+            )}
+          </dd>
           <dt className="text-slate-500">Created</dt>
           <dd>{formatDate(user.createdAt)}</dd>
         </dl>
+
+        <h3 className="mt-5 mb-2 text-sm font-medium text-slate-900">Signs in with</h3>
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {user.identities.map((i) => (
+            <li key={`${i.provider}|${i.providerUserId}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <span className="font-medium text-slate-900">{i.connection}</span>
+              {i.primary ? <Badge>own</Badge> : <Badge tone="blue">linked</Badge>}
+              <span className="truncate text-slate-500">{i.email}</span>
+              {!i.primary && can(P.usersWrite) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="ml-auto"
+                  icon={<Unlink className="h-3.5 w-3.5" />}
+                  loading={unlink.isPending}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: `Unlink ${i.connection}?`,
+                        description:
+                          "It becomes a separate account with no groups or roles. Signing in with it will no longer open this account. If its email is verified, it is linked back automatically the next time it is used, unless you link it elsewhere.",
+                        confirmLabel: "Unlink",
+                        danger: true,
+                      })
+                    )
+                      unlink.mutate({ provider: i.provider, providerUserId: i.providerUserId });
+                  }}
+                >
+                  Unlink
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {user.sameEmail.length > 0 && (
+          <>
+            <h3 className="mt-5 mb-1 text-sm font-medium text-slate-900">Other accounts with this email</h3>
+            <p className="mb-2 text-xs text-slate-500">
+              Separate Auth0 accounts for the same address. Linking moves their groups and direct roles here and makes
+              their sign-in method open this account.
+            </p>
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {user.sameEmail.map((o) => (
+                <li key={o.userId} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                  <Link
+                    to="/users/$userId"
+                    params={{ userId: o.userId }}
+                    className="font-medium text-slate-900 hover:underline"
+                  >
+                    {o.connection ?? o.userId}
+                  </Link>
+                  <Badge tone={o.emailVerified ? "green" : "amber"}>
+                    {o.emailVerified ? "verified" : "not verified"}
+                  </Badge>
+                  {o.blocked && <Badge tone="red">blocked</Badge>}
+                  <span className="text-slate-500">
+                    created {formatDate(o.createdAt)} · last sign-in {timeAgo(o.lastLogin)}
+                  </span>
+                  {can(P.usersWrite) && can(P.rolesAssign) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="ml-auto"
+                      icon={<Link2 className="h-3.5 w-3.5" />}
+                      loading={link.isPending}
+                      disabled={o.linkedMethods > 1}
+                      title={
+                        o.linkedMethods > 1 ? "That account has its own linked methods; unlink them first" : undefined
+                      }
+                      onClick={async () => {
+                        if (
+                          await confirm({
+                            title: `Link ${o.connection ?? "this account"} into ${label}?`,
+                            description: (
+                              <>
+                                The other account stops existing on its own: its sign-in method opens this account, and
+                                its groups and direct roles move here.
+                                {!o.emailVerified && (
+                                  <>
+                                    {" "}
+                                    <b>
+                                      Its email is not verified, so anyone could have created it. Only link it if you
+                                      know it belongs to this person.
+                                    </b>
+                                  </>
+                                )}
+                              </>
+                            ),
+                            confirmLabel: "Link accounts",
+                            danger: !o.emailVerified,
+                          })
+                        )
+                          link.mutate(o.userId);
+                      }}
+                    >
+                      Link here
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </Card>
 
       <SaveBar

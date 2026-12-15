@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { diffRoles, isActive, parseExpiry, sameList, syncGuard, toDbTime } from "./policy";
+import {
+  diffRoles,
+  isActive,
+  laterExpiry,
+  linkProblem,
+  parseExpiry,
+  pickPrimary,
+  sameList,
+  splitUserId,
+  syncGuard,
+  toDbTime,
+} from "./policy";
 
 const now = new Date("2026-12-15T10:00:00Z");
 
@@ -71,5 +82,38 @@ describe("syncGuard", () => {
     expect(syncGuard({ portalGrants: 50, checked: 40, losing: 11 }).ok).toBe(false);
     expect(syncGuard({ portalGrants: 50, checked: 40, losing: 10 }).ok).toBe(true);
     expect(syncGuard({ portalGrants: 50, checked: 40, losing: 11, force: true }).ok).toBe(true);
+  });
+});
+
+describe("account linking", () => {
+  it("splits user ids at the first bar", () => {
+    expect(splitUserId("google-oauth2|123")).toEqual({ provider: "google-oauth2", providerUserId: "123" });
+    expect(splitUserId("samlp|corp|a@b.c")).toEqual({ provider: "samlp", providerUserId: "corp|a@b.c" });
+    expect(() => splitUserId("nobar")).toThrow();
+    expect(() => splitUserId("|x")).toThrow();
+  });
+
+  it("keeps the longer of two end dates", () => {
+    expect(laterExpiry(null, "2027-01-01 00:00:00")).toBeNull();
+    expect(laterExpiry("2027-01-01 00:00:00", null)).toBeNull();
+    expect(laterExpiry("2027-01-01 00:00:00", "2027-06-01 00:00:00")).toBe("2027-06-01 00:00:00");
+  });
+
+  it("keeps the older account as primary", () => {
+    const old = { user_id: "google-oauth2|1", created_at: "2026-01-01T00:00:00Z" };
+    const fresh = { user_id: "auth0|2", created_at: "2026-12-01T00:00:00Z" };
+    expect(pickPrimary(fresh, old)).toEqual([old, fresh]);
+    expect(pickPrimary(old, fresh)).toEqual([old, fresh]);
+    const [p] = pickPrimary({ user_id: "b" }, { user_id: "a" });
+    expect(p.user_id).toBe("a");
+  });
+
+  it("only links distinct accounts with the same email", () => {
+    const a = { user_id: "google-oauth2|1", email: "A@x.com", identities: [{}] };
+    expect(linkProblem(a, a)).toMatch(/itself/);
+    expect(linkProblem(a, { user_id: "auth0|2", email: "b@x.com" })).toMatch(/same email/);
+    expect(linkProblem(a, { user_id: "auth0|2", email: "a@x.com", identities: [{}, {}] })).toMatch(/Unlink/);
+    expect(linkProblem(a, { user_id: "auth0|2", email: "a@X.com", identities: [{}] })).toBeNull();
+    expect(linkProblem({ user_id: "x|1" }, { user_id: "y|2" })).toMatch(/same email/);
   });
 });

@@ -31,7 +31,15 @@ export type User = {
   logins_count?: number;
   created_at?: string;
   app_metadata?: { groups?: string[]; apps?: string[] };
-  identities?: { connection: string }[];
+  identities?: Identity[];
+};
+/** One sign-in method of a user. identities[0] is the primary account's own. */
+export type Identity = {
+  connection: string;
+  provider: string;
+  user_id: string;
+  isSocial?: boolean;
+  profileData?: { email?: string; email_verified?: boolean; name?: string };
 };
 
 export type LogEvent = {
@@ -148,6 +156,30 @@ export class Auth0 {
     }
     return out;
   }
+
+  /** The user that holds this sign-in identity, linked or not (search v3). */
+  async userByIdentity(provider: string, providerUserId: string): Promise<User | undefined> {
+    const q = `identities.provider:"${provider}" AND identities.user_id:"${providerUserId.replace(/"/g, '\\"')}"`;
+    const res = await this.call<User[]>(
+      "GET",
+      `users?${new URLSearchParams({ search_engine: "v3", per_page: "2", q, fields: "user_id,email,identities" })}`,
+    );
+    return res.find((u) => u.identities?.some((i) => i.provider === provider && i.user_id === providerUserId));
+  }
+
+  /** Links `secondary` into `primary`: the secondary account stops existing, its sign-in method moves over. */
+  linkUser = (primaryId: string, secondary: { provider: string; providerUserId: string }) =>
+    this.call<Identity[]>("POST", `users/${encodeURIComponent(primaryId)}/identities`, {
+      provider: secondary.provider,
+      user_id: secondary.providerUserId,
+    });
+
+  /** Splits a linked sign-in method back out into its own (new, empty) account. */
+  unlinkIdentity = (primaryId: string, provider: string, providerUserId: string) =>
+    this.call<Identity[]>(
+      "DELETE",
+      `users/${encodeURIComponent(primaryId)}/identities/${encodeURIComponent(provider)}/${encodeURIComponent(providerUserId)}`,
+    );
 
   /** Newest first. */
   userLogs = (id: string, take = 30) =>

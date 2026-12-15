@@ -10,7 +10,8 @@
 //   2. the "IAM Administrator" role holding all of them
 //   3. the portal's SPA sign-in client (localhost:3000 + --url), Google enabled;
 //      its id is written to .env (AUTH0_SPA_CLIENT_ID)
-//   4. the `rbac-claims` post-login action (auth0/actions/rbac-claims.js), deployed and bound
+//   4. the `rbac-claims` post-login action (auth0/actions/rbac-claims.js), deployed and bound, with
+//      its own client ("IAM Portal login action": read/update users, read roles) for account linking
 //   5. the Universal Login theme (auth0/branding/theme.json: shadcn zinc look, Geist, the portal
 //      logo) and tenant branding colors; font and logo are served from https://$PORTAL_HOST
 //   5b. .dev.vars with the Management credentials, if missing
@@ -205,6 +206,42 @@ log(
 
 // 4. login action
 console.log("4. Login action rbac-claims");
+// The action links accounts that share a verified email; it gets its own narrowly scoped client.
+const ACTION_SCOPES = ["read:users", "update:users", "read:roles"];
+const mgmtAudience = `https://${DOMAIN}/api/v2/`;
+let actionClient = (await all("clients?fields=client_id,name,client_metadata&include_fields=true", "clients")).find(
+  (c) => c.client_metadata?.iam_portal === "action",
+);
+if (!actionClient) {
+  actionClient = await api("POST", "clients", {
+    name: "IAM Portal login action",
+    description: "Used by the rbac-claims login action to link accounts that share a verified email.",
+    app_type: "non_interactive",
+    grant_types: ["client_credentials"],
+    token_endpoint_auth_method: "client_secret_post",
+    client_metadata: { iam_portal: "action" },
+  });
+  log(`created client ${actionClient.client_id} (login action)`);
+}
+const actionGrant = (await all(`client-grants?client_id=${actionClient.client_id}`, "client_grants")).find(
+  (g) => g.audience === mgmtAudience,
+);
+if (!actionGrant)
+  await api("POST", "client-grants", {
+    client_id: actionClient.client_id,
+    audience: mgmtAudience,
+    scope: ACTION_SCOPES,
+  });
+else await api("PATCH", `client-grants/${actionGrant.id}`, { scope: ACTION_SCOPES });
+const { client_secret: actionSecret } = await api(
+  "GET",
+  `clients/${actionClient.client_id}?fields=client_secret&include_fields=true`,
+);
+const secrets = [
+  { name: "DOMAIN", value: DOMAIN },
+  { name: "MGMT_CLIENT_ID", value: actionClient.client_id },
+  { name: "MGMT_CLIENT_SECRET", value: actionSecret },
+];
 const code = readFileSync(join(root, "auth0", "actions", "rbac-claims.js"), "utf8");
 let action = (await api("GET", "actions/actions?actionName=rbac-claims")).actions?.[0];
 if (!action)
@@ -213,8 +250,9 @@ if (!action)
     supported_triggers: [{ id: "post-login", version: "v3" }],
     code,
     runtime: "node22",
+    secrets,
   });
-else await api("PATCH", `actions/actions/${action.id}`, { code });
+else await api("PATCH", `actions/actions/${action.id}`, { code, secrets });
 for (let i = 0; i < 30; i++) {
   const a = await api("GET", `actions/actions/${action.id}`);
   if (a.status === "built") break;

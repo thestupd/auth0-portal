@@ -104,6 +104,25 @@ export type UserSummary = {
 export type UserDetail = Omit<UserSummary, "groups"> & {
   createdAt: string | null;
   connection: string | null;
+  emailVerified: boolean;
+  /** Sign-in methods on this account; the first is its own. */
+  identities: {
+    provider: string;
+    providerUserId: string;
+    connection: string;
+    email: string | null;
+    primary: boolean;
+  }[];
+  /** Other, separate accounts with the same email (link candidates). */
+  sameEmail: {
+    userId: string;
+    connection: string | null;
+    emailVerified: boolean;
+    blocked: boolean;
+    lastLogin: string | null;
+    createdAt: string | null;
+    linkedMethods: number;
+  }[];
   groups: { id: string; name: string; isOwner: boolean; expiresAt: string | null }[];
   apps: string[];
   roles: { id: string; name: string; direct: boolean; viaGroups: string[] }[];

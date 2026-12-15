@@ -5,9 +5,10 @@ import { P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { LogEvent } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
+import { LinkError, linkAccounts } from "../linking";
 import { parseExpiry } from "../policy";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
-import { bad, bool, jsonBody, strList } from "../validate";
+import { bad, bool, jsonBody, str, strList } from "../validate";
 import { ADMIN_ROLE } from "./roles";
 
 const route = new Hono<AppEnv>();
@@ -63,6 +64,20 @@ export async function userAccess(c: Context<AppEnv>, userId: string) {
     auth0.userRoles(userId),
     auth0.userPermissions(userId),
   ]);
+  // Other accounts with this email: candidates for linking (never shown as linkable unless verified).
+  const sameEmail = user.email
+    ? (await auth0.usersByEmail(user.email))
+        .filter((u) => u.user_id !== user.user_id)
+        .map((u) => ({
+          userId: u.user_id,
+          connection: u.identities?.[0]?.connection ?? null,
+          emailVerified: Boolean(u.email_verified),
+          blocked: Boolean(u.blocked),
+          lastLogin: u.last_login ?? null,
+          createdAt: u.created_at ?? null,
+          linkedMethods: u.identities?.length ?? 1,
+        }))
+    : [];
   const directIds = new Set(direct.map((r) => r.roleId));
   return {
     userId: user.user_id,
@@ -73,6 +88,16 @@ export async function userAccess(c: Context<AppEnv>, userId: string) {
     lastLogin: user.last_login ?? null,
     createdAt: user.created_at ?? null,
     connection: user.identities?.[0]?.connection ?? null,
+    emailVerified: Boolean(user.email_verified),
+    // Sign-in methods; the first is the account's own and cannot be unlinked.
+    identities: (user.identities ?? []).map((i, n) => ({
+      provider: i.provider,
+      providerUserId: i.user_id,
+      connection: i.connection,
+      email: n === 0 ? (user.email ?? null) : (i.profileData?.email ?? null),
+      primary: n === 0,
+    })),
+    sameEmail,
     groups: memberOf,
     apps: user.app_metadata?.apps ?? [],
     roles: roles
@@ -140,6 +165,50 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
     added: roleIds.filter((r) => !before.includes(r)),
     removed: before.filter((r) => !roleIds.includes(r)),
     expires: Object.fromEntries(next.filter((v) => v.expiresAt).map((v) => [v.roleId, v.expiresAt])),
+  });
+  return c.json(await userAccess(c, id));
+});
+
+/**
+ * Links another account with the same email into this one (this one stays). The other account's
+ * groups and direct roles move here; the other account stops existing as a separate user.
+ * Body: { userId: string }.
+ */
+route.post("/:id/link", requirePermission(P.usersWrite, P.rolesAssign), async (c) => {
+  const id = c.req.param("id");
+  const other = str(await jsonBody(c), "userId", { required: true, max: 300 }) as string;
+  const caller = c.get("caller").sub;
+  if (other === caller) bad("You cannot link your own account into another one. Link the other account into yours.");
+  try {
+    const { secondary, connection, moved } = await linkAccounts(c.get("db"), c.get("auth0"), id, other);
+    await audit(c, "user.link", "user", id, {
+      linked: other,
+      email: secondary.email ?? null,
+      connection,
+      movedGroups: moved.groups,
+      movedRoles: moved.roles,
+    });
+  } catch (e) {
+    if (e instanceof LinkError) bad(e.message);
+    throw e;
+  }
+  return c.json(await userAccess(c, id));
+});
+
+/** Splits a linked sign-in method back out into a separate, empty account (no groups, no roles). */
+route.delete("/:id/identities/:provider/:providerUserId", requirePermission(P.usersWrite), async (c) => {
+  const id = c.req.param("id");
+  const provider = c.req.param("provider");
+  const providerUserId = c.req.param("providerUserId");
+  const auth0 = c.get("auth0");
+  const user = await auth0.user(id);
+  const idx = (user.identities ?? []).findIndex((i) => i.provider === provider && i.user_id === providerUserId);
+  if (idx < 0) bad("That sign-in method is not linked to this account");
+  if (idx === 0) bad("The account's own sign-in method cannot be unlinked");
+  await auth0.unlinkIdentity(id, provider, providerUserId);
+  await audit(c, "user.unlink", "user", id, {
+    unlinked: `${provider}|${providerUserId}`,
+    connection: user.identities?.[idx]?.connection ?? null,
   });
   return c.json(await userAccess(c, id));
 });

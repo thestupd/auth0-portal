@@ -96,6 +96,24 @@ npm run dev                              # open http://iam.localhost:3000 (plain
 Sign in, then press **Become administrator** on the home page (only offered to `BOOTSTRAP_ADMIN_EMAIL`, and only while
 no administrator exists).
 
+## Account linking
+
+One person keeps one account even with several sign-in methods (Google, password, ...):
+
+- **Automatic, at sign-in** (`auth0/actions/rbac-claims.js`): when an account with a verified email signs in
+  and exactly one other account has the same verified email, they are linked. The older account stays;
+  the other becomes one of its sign-in methods, and the sign-in continues as the older account. Runs once
+  per account (`app_metadata.link_checked`); never on unverified emails; a blocked older account denies the
+  sign-in; a failure never blocks a sign-in. The action uses its own client, "IAM Portal login action"
+  (read/update users, read roles), created by `npm run bootstrap`.
+- **By an administrator** (user page, "Account and sign-in methods"): lists other accounts with the same
+  email and links one in, moving its groups and direct roles (longer end date wins). Linked methods can
+  be unlinked; the unlinked account starts empty.
+- **Clean-up**: the nightly sync moves groups and roles of accounts the login action linked away
+  (audit `user.link.adopt`).
+
+Adding a member by email only matches accounts with a verified email; otherwise the invite waits.
+
 ## Login page look
 
 The Auth0 login page uses a theme in `auth0/branding/theme.json` that follows shadcn/ui's zinc palette:

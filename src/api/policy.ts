@@ -63,3 +63,45 @@ export function syncGuard(input: {
     };
   return { ok: true };
 }
+
+// --- account linking ---
+
+/** "google-oauth2|123" -> { provider: "google-oauth2", providerUserId: "123" }. */
+export function splitUserId(userId: string) {
+  const i = userId.indexOf("|");
+  if (i <= 0 || i === userId.length - 1) throw new Error(`Not an Auth0 user id: ${userId}`);
+  return { provider: userId.slice(0, i), providerUserId: userId.slice(i + 1) };
+}
+
+/** When two grants merge, the longer one wins; no end date beats any end date. */
+export function laterExpiry(a: string | null, b: string | null) {
+  if (a === null || b === null) return null;
+  return a > b ? a : b;
+}
+
+/**
+ * Which of two accounts with the same email stays (the primary) when they are linked:
+ * the older one, so existing sessions, ids in other systems and audit history keep pointing at it.
+ */
+export function pickPrimary<T extends { user_id: string; created_at?: string }>(
+  a: T,
+  b: T,
+): [primary: T, secondary: T] {
+  const at = a.created_at ?? "";
+  const bt = b.created_at ?? "";
+  if (at && bt && at !== bt) return at < bt ? [a, b] : [b, a];
+  return a.user_id < b.user_id ? [a, b] : [b, a];
+}
+
+/** Why two accounts may not be linked, or null when they may. */
+export function linkProblem(
+  primary: { user_id: string; email?: string; identities?: unknown[] },
+  secondary: { user_id: string; email?: string; identities?: unknown[] },
+) {
+  if (primary.user_id === secondary.user_id) return "An account cannot be linked to itself";
+  const pe = primary.email?.toLowerCase();
+  if (!pe || pe !== secondary.email?.toLowerCase()) return "Only accounts with the same email can be linked";
+  if ((secondary.identities?.length ?? 1) > 1)
+    return "That account already has other sign-in methods linked to it. Unlink them first.";
+  return null;
+}

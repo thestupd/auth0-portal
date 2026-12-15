@@ -218,7 +218,9 @@ route.post("/:id/members", async (c) => {
   const isOwnerFlag = bool(b, "isOwner") ?? false;
   const expiresAt = expiryFrom(b);
   const auth0 = c.get("auth0");
-  const found = await auth0.usersByEmail(email);
+  // Only accounts that proved they own the email. An unverified account (e.g. a password sign-up
+  // with someone else's address) gets nothing; the invite waits until the email is verified.
+  const found = (await auth0.usersByEmail(email)).filter((u) => u.email_verified);
   if (!found.length) {
     await db
       .insert(invites)

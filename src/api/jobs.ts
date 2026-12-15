@@ -7,9 +7,11 @@
  *           records any drift (roles changed in the Auth0 dashboard, failed syncs)
  */
 import { and, count, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
 import { type Db, getDb, groupMembers, invites, userRoles } from "../db";
 import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
+import { adoptLinkedId } from "./linking";
 import { syncGuard } from "./policy";
 import { type AccessCache, applyPlan, type Plan, planChanges, planUser, reconcileUsers } from "./reconcile";
 
@@ -116,14 +118,35 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
   const cache: AccessCache = new Map();
   const plans: Plan[] = [];
   const failed: SyncResult["failed"] = [];
-  for (const id of ids) {
+  const linked: { from: string; to: string; groups: number; roles: number }[] = [];
+  const planned = new Set<string>();
+  const planOne = async (id: string): Promise<void> => {
+    if (planned.has(id)) return;
+    planned.add(id);
     try {
       const p = await planUser(db, auth0, id, cache);
       if (planChanges(p)) plans.push(p);
     } catch (e) {
+      // A user id Auth0 no longer knows may have been linked into another account at sign-in:
+      // move its data to that account and plan that one instead.
+      if (e instanceof HTTPException && e.status === 404) {
+        const adopted = await adoptLinkedId(db, auth0, id).catch(() => null);
+        if (adopted) {
+          linked.push({ from: id, to: adopted.primaryId, ...adopted.moved });
+          // (Re)plan the account the data moved to, even if it was planned before the move.
+          ids.add(adopted.primaryId);
+          planned.delete(adopted.primaryId);
+          const stale = plans.findIndex((p) => p.userId === adopted.primaryId);
+          if (stale >= 0) plans.splice(stale, 1);
+          await planOne(adopted.primaryId);
+          return;
+        }
+      }
       failed.push({ userId: id, error: errorText(e) });
     }
-  }
+  };
+  for (const id of [...ids]) await planOne(id);
+  if (linked.length) await writeAudit(db, opts.actor ?? SYSTEM, "user.link.adopt", "system", "sync", { linked });
 
   const losing = plans.filter((p) => p.remove.length || p.losesApps.length).length;
   const guard = syncGuard({ portalGrants: members.n + grants.n, checked: ids.size, losing, force: opts.force });
