@@ -93,6 +93,14 @@ npm run bootstrap                        # adds https://$PORTAL_HOST to the SPA 
 npm run deploy                           # first time: npm run build && npx cf deploy --prebuilt --secrets-file .dev.vars
 ```
 
+### CI/CD
+
+`.github/workflows/ci.yml` checks every push and PR (Biome, build, tsc, tests). On `main`, a passing
+build applies D1 migrations, deploys, and smoke-tests `https://$PORTAL_HOST/api/config`.
+GitHub settings: secret `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Workers Routes, DNS, Zone read
+on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` and `PORTAL_HOST`. The Auth0 Management
+credentials are not in GitHub: they stay on the Worker, and deploys keep them.
+
 ## Tests
 
 `npm test` runs the unit tests (Vitest, plain Node, `vitest.config.ts`). `npm run check` runs Biome,

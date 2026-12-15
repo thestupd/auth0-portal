@@ -32,7 +32,7 @@ jobs:
       cancel-in-progress: false
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       PORTAL_HOST: ${{ vars.PORTAL_HOST }}
     steps:
       - uses: actions/checkout@v4
@@ -44,15 +44,10 @@ jobs:
       - run: node scripts/check-deploy-env.mjs
       - run: npm run build
       - run: npm run db:migrate:remote
+      # AUTH0_MGMT_CLIENT_ID / AUTH0_MGMT_CLIENT_SECRET live only on the Worker; a deploy
+      # that does not send them keeps the existing values. Rotate with
+      # `npx cf workers secrets update`.
       - name: Deploy
-        env:
-          AUTH0_MGMT_CLIENT_ID: ${{ secrets.AUTH0_MGMT_CLIENT_ID }}
-          AUTH0_MGMT_CLIENT_SECRET: ${{ secrets.AUTH0_MGMT_CLIENT_SECRET }}
-        run: |
-          umask 077
-          secrets="$RUNNER_TEMP/worker-secrets.json"
-          node -e 'const e=process.env;require("fs").writeFileSync(process.argv[1],JSON.stringify({AUTH0_MGMT_CLIENT_ID:e.AUTH0_MGMT_CLIENT_ID,AUTH0_MGMT_CLIENT_SECRET:e.AUTH0_MGMT_CLIENT_SECRET}))' "$secrets"
-          npx cf deploy --prebuilt --secrets-file "$secrets" --message "commit ${GITHUB_SHA::7}"
-          rm -f "$secrets"
+        run: npx cf deploy --prebuilt --message "commit ${GITHUB_SHA::7}"
       - name: Smoke test
         run: curl -fsS "https://$PORTAL_HOST/api/config" > /dev/null
