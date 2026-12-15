@@ -147,7 +147,7 @@ await api("POST", `roles/${role.id}/permissions`, {
 
 // 3. SPA client
 console.log("3. Portal sign-in client");
-const origins = ["http://localhost:3000", ...(URL_ARG ? [URL_ARG] : [])];
+const origins = ["http://localhost:3000", "http://iam.localhost:3000", ...(URL_ARG ? [URL_ARG] : [])];
 const clients = await all("clients?fields=client_id,name,client_metadata,callbacks&include_fields=true", "clients");
 let spa = clients.find((c) => c.client_metadata?.iam_portal === "spa");
 const spaBody = {

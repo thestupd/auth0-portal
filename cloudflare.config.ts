@@ -1,6 +1,6 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 
-const D1_DATABASE_ID = "00000000-0000-4000-8000-000000000000";
+const D1_DATABASE_ID = "af4d6ee9-eea1-44e3-ab80-9812e753777e";
 
 export default defineConfig({
   worker: {
@@ -10,6 +10,7 @@ export default defineConfig({
     // /api/* -> Hono, everything else -> TanStack Start (see src/server.ts).
     entrypoint: "./src/server.ts",
     observability: { enabled: true },
+    domains: ["iam.stupd.dev"],
     // Keep in step with HOURLY_CRON / DAILY_CRON in src/api/jobs.ts.
     triggers: [
       triggers.scheduled({ schedule: "17 * * * *" }), // expire access, apply invites

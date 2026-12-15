@@ -71,7 +71,7 @@ npm install
 cp .dev.vars.example .dev.vars          # Management M2M credentials
 npm run bootstrap -- --admin you@example.com   # Auth0 API, admin role, SPA client, login action
 npm run db:migrate:local
-npm run dev                              # http://localhost:3000
+npm run dev                              # open http://iam.localhost:3000 (plain localhost always shows an Auth0 consent screen)
 ```
 
 Sign in, then press **Become administrator** on the home page (only offered to `BOOTSTRAP_ADMIN_EMAIL`, and only while
