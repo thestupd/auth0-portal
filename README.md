@@ -55,7 +55,7 @@ nobody holds it; the Auth0 dashboard remains the last resort.
 ## Layout
 
 ```
-cloudflare.config.ts     Worker config (bindings, vars, secrets)
+cloudflare.config.ts     Worker config (bindings, vars, secrets); values come from .env / env vars
 src/server.ts            /api/* -> Hono, rest -> TanStack Start
 src/api/                 Hono API: auth (JWT), Auth0 Management client, reconcile, routes
 src/db/schema.ts         Drizzle schema -> drizzle/ migrations
@@ -64,10 +64,29 @@ auth0/actions/           Login action, deployed by bootstrap
 scripts/bootstrap.mjs    Auth0 setup (idempotent)
 ```
 
+## Configuration
+
+Nothing deployment-specific is in the code. Settings come from environment variables: a git-ignored
+`.env` locally (copy `.env.example`, which explains each one), GitHub repo variables in CI.
+
+| Variable                    | Required  | Notes                                                                 |
+| --------------------------- | --------- | --------------------------------------------------------------------- |
+| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain                                                   |
+| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                              |
+| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                             |
+| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address          |
+| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin` |
+| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                            |
+| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                               |
+
+Secrets are separate: `AUTH0_MGMT_CLIENT_ID` / `AUTH0_MGMT_CLIENT_SECRET` in `.dev.vars` locally and as
+Worker secrets in production.
+
 ## Local development
 
 ```sh
 npm install
+cp .env.example .env                    # set AUTH0_DOMAIN and D1_DATABASE_ID
 cp .dev.vars.example .dev.vars          # Management M2M credentials
 npm run bootstrap -- --admin you@example.com   # Auth0 API, admin role, SPA client, login action
 npm run db:migrate:local
@@ -79,15 +98,12 @@ no administrator exists).
 
 ## Deploy
 
-The production hostname is not in the code: set `PORTAL_HOST` in `.env` (copy `.env.example`)
-or in the shell. `cloudflare.config.ts` attaches it as the Worker's custom domain, `npm run bootstrap`
-adds `https://$PORTAL_HOST` to the sign-in client, and `npm run deploy` refuses to run without it
-(deploying without it would detach the domain).
+`npm run deploy` refuses to run unless `AUTH0_DOMAIN`, `AUTH0_SPA_CLIENT_ID`, `D1_DATABASE_ID` and
+`PORTAL_HOST` are set (deploying without `PORTAL_HOST` would detach the custom domain).
 
 ```sh
 npx cf login
-cp .env.example .env                     # set PORTAL_HOST=iam.example.com
-npx cf d1 create --name iam-portal       # put the id in cloudflare.config.ts (D1_DATABASE_ID)
+npx cf d1 create --name iam-portal       # D1_DATABASE_ID in .env
 npm run db:migrate:remote
 npm run bootstrap                        # adds https://$PORTAL_HOST to the SPA client
 npm run deploy                           # first time: npm run build && npx cf deploy --prebuilt --secrets-file .dev.vars
@@ -106,7 +122,8 @@ git switch -c my-change && git commit -am "..." && git push -u origin my-change
 gh pr create --fill && gh pr merge --squash --auto   # merges (and deploys) once check passes
 ```
 GitHub settings: secret `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Workers Routes, DNS, Zone read
-on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` and `PORTAL_HOST`. The Auth0 Management
+on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` plus the settings in the table above. After
+`npm run bootstrap` changes `.env`, update the matching variables (`gh variable set NAME -b value`). The Auth0 Management
 credentials are not in GitHub: they stay on the Worker, and deploys keep them.
 
 ## Tests

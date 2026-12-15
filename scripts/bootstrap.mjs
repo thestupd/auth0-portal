@@ -9,10 +9,10 @@
 //   1. the portal API `api://iam-portal` with the portal permissions
 //   2. the "IAM Administrator" role holding all of them
 //   3. the portal's SPA sign-in client (localhost:3000 + --url), Google enabled;
-//      its id is written to cloudflare.config.ts (AUTH0_SPA_CLIENT_ID)
+//      its id is written to .env (AUTH0_SPA_CLIENT_ID)
 //   4. the `rbac-claims` post-login action (auth0/actions/rbac-claims.js), deployed and bound
 //   5. .dev.vars with the Management credentials, if missing
-//   6. with --admin: sets BOOTSTRAP_ADMIN_EMAIL, so that person can claim the admin
+//   6. with --admin: writes BOOTSTRAP_ADMIN_EMAIL to .env, so that person can claim the admin
 //      role once from the portal's home page (only while no administrator exists)
 //
 // Management credentials: AUTH0_MGMT_CLIENT_ID / AUTH0_MGMT_CLIENT_SECRET, else .dev.vars,
@@ -32,13 +32,21 @@ const PORTAL_HOST = process.env.PORTAL_HOST?.trim();
 const URL_ARG = (arg("url") ?? (PORTAL_HOST ? `https://${PORTAL_HOST}` : undefined))?.replace(/\/$/, "");
 const ADMIN = arg("admin");
 
-const configPath = join(root, "cloudflare.config.ts");
-let config = readFileSync(configPath, "utf8");
-const setText = (name, value) => {
-  config = config.replace(new RegExp(`(${name}: bindings\\.text\\()"[^"]*"`), `$1"${value}"`);
+// Settings live in .env (git-ignored); this script updates the keys it owns there.
+const envPath = join(root, ".env");
+let envText = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
+const setEnv = (name, value) => {
+  const line = `${name}=${value}`;
+  const re = new RegExp(`^${name}=.*$`, "m");
+  envText = re.test(envText) ? envText.replace(re, line) : `${envText.replace(/\n?$/, "\n")}${line}\n`;
+  process.env[name] = value;
 };
-const DOMAIN = config.match(/AUTH0_DOMAIN: bindings\.text\("([^"]+)"\)/)[1];
-const AUDIENCE = "api://iam-portal";
+const DOMAIN = process.env.AUTH0_DOMAIN?.trim();
+if (!DOMAIN) {
+  console.error("AUTH0_DOMAIN is not set: add it to .env (see .env.example) or the shell.");
+  process.exit(1);
+}
+const AUDIENCE = process.env.AUTH0_AUDIENCE?.trim() || "api://iam-portal";
 const ADMIN_ROLE = "IAM Administrator";
 const PORTAL_PERMISSIONS = [
   ["users:read", "View users and their access"],
@@ -186,10 +194,12 @@ const google = (await all("connections?fields=id,name&include_fields=true", "con
   (c) => c.name === "google-oauth2",
 );
 if (google) await api("PATCH", `connections/${google.id}/clients`, [{ client_id: spa.client_id, status: true }]);
-setText("AUTH0_SPA_CLIENT_ID", spa.client_id);
-if (ADMIN) setText("BOOTSTRAP_ADMIN_EMAIL", ADMIN.toLowerCase());
-writeFileSync(configPath, config);
-log(`wrote AUTH0_SPA_CLIENT_ID${ADMIN ? " and BOOTSTRAP_ADMIN_EMAIL" : ""} to cloudflare.config.ts`);
+setEnv("AUTH0_SPA_CLIENT_ID", spa.client_id);
+if (ADMIN) setEnv("BOOTSTRAP_ADMIN_EMAIL", ADMIN.toLowerCase());
+writeFileSync(envPath, envText.trimStart(), { mode: 0o600 });
+log(
+  `wrote AUTH0_SPA_CLIENT_ID${ADMIN ? " and BOOTSTRAP_ADMIN_EMAIL" : ""} to .env (copy to CI variables if they changed)`,
+);
 
 // 4. login action
 console.log("4. Login action rbac-claims");
