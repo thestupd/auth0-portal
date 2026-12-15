@@ -32,8 +32,12 @@ route.get("/", requirePermission(P.usersRead), async (c) => {
   });
 });
 
-/** Full access picture for one user: profile, groups, direct and effective roles, permissions. */
-export async function userAccess(c: Context<AppEnv>, userId: string) {
+/**
+ * Full access picture for one user: profile, groups, direct and effective roles, permissions.
+ * `full: false` (the caller's own /me) skips what only the admin user page shows, the effective
+ * permissions and other accounts with the same email: two Auth0 calls less on every page load.
+ */
+export async function userAccess(c: Context<AppEnv>, userId: string, { full = true } = {}) {
   const auth0 = c.get("auth0");
   const db = c.get("db");
   const [[memberOf, direct, viaGroups], user, roles, perms] = await Promise.all([
@@ -62,22 +66,23 @@ export async function userAccess(c: Context<AppEnv>, userId: string) {
     ]),
     auth0.user(userId),
     auth0.userRoles(userId),
-    auth0.userPermissions(userId),
+    full ? auth0.userPermissions(userId) : Promise.resolve([]),
   ]);
   // Other accounts with this email: candidates for linking (never shown as linkable unless verified).
-  const sameEmail = user.email
-    ? (await auth0.usersByEmail(user.email))
-        .filter((u) => u.user_id !== user.user_id)
-        .map((u) => ({
-          userId: u.user_id,
-          connection: u.identities?.[0]?.connection ?? null,
-          emailVerified: Boolean(u.email_verified),
-          blocked: Boolean(u.blocked),
-          lastLogin: u.last_login ?? null,
-          createdAt: u.created_at ?? null,
-          linkedMethods: u.identities?.length ?? 1,
-        }))
-    : [];
+  const sameEmail =
+    full && user.email
+      ? (await auth0.usersByEmail(user.email))
+          .filter((u) => u.user_id !== user.user_id)
+          .map((u) => ({
+            userId: u.user_id,
+            connection: u.identities?.[0]?.connection ?? null,
+            emailVerified: Boolean(u.email_verified),
+            blocked: Boolean(u.blocked),
+            lastLogin: u.last_login ?? null,
+            createdAt: u.created_at ?? null,
+            linkedMethods: u.identities?.length ?? 1,
+          }))
+      : [];
   const directIds = new Set(direct.map((r) => r.roleId));
   return {
     userId: user.user_id,

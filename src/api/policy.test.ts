@@ -6,6 +6,8 @@ import {
   linkProblem,
   parseExpiry,
   pickPrimary,
+  planChanges,
+  planFrom,
   sameList,
   splitUserId,
   syncGuard,
@@ -115,5 +117,32 @@ describe("account linking", () => {
     expect(linkProblem(a, { user_id: "auth0|2", email: "a@x.com", identities: [{}, {}] })).toMatch(/Unlink/);
     expect(linkProblem(a, { user_id: "auth0|2", email: "a@X.com", identities: [{}] })).toBeNull();
     expect(linkProblem({ user_id: "x|1" }, { user_id: "y|2" })).toMatch(/same email/);
+  });
+});
+
+describe("planFrom", () => {
+  it("finds nothing to do when Auth0 matches", () => {
+    const p = planFrom({
+      userId: "u",
+      want: { roleIds: ["r1"], groups: ["eng"], apps: ["cf"] },
+      have: { roleIds: ["r1"], groups: ["eng"], apps: ["cf"] },
+    });
+    expect(planChanges(p)).toBe(false);
+  });
+
+  it("adds, removes and rewrites metadata, and reports lost apps", () => {
+    const p = planFrom({
+      userId: "u",
+      email: "a@x.com",
+      want: { roleIds: ["r2"], groups: [], apps: ["b", "a", "a"] },
+      have: { roleIds: ["r1"], groups: ["eng"], apps: ["c"] },
+    });
+    expect(p).toMatchObject({ add: ["r2"], remove: ["r1"], apps: ["a", "b"], metadataChanged: true, losesApps: ["c"] });
+  });
+
+  it("treats missing metadata as empty", () => {
+    expect(
+      planFrom({ userId: "u", want: { roleIds: [], groups: [], apps: [] }, have: { roleIds: [] } }).metadataChanged,
+    ).toBe(false);
   });
 });

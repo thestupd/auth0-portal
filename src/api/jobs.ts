@@ -13,7 +13,16 @@ import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
 import { adoptLinkedId } from "./linking";
 import { syncGuard } from "./policy";
-import { type AccessCache, applyPlan, type Plan, planChanges, planUser, reconcileUsers } from "./reconcile";
+import {
+  type AccessCache,
+  applyPlan,
+  currentRolesByUser,
+  type Plan,
+  planChanges,
+  planUser,
+  planUsers,
+  reconcileUsers,
+} from "./reconcile";
 
 export const HOURLY_CRON = "17 * * * *";
 export const DAILY_CRON = "40 2 * * *";
@@ -112,7 +121,9 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
       .union(db.select({ userId: userRoles.userId }).from(userRoles)),
   ]);
   const ids = new Set(d1Users.map((u) => u.userId));
-  for (const r of await auth0.roles()) for (const u of await auth0.roleUsers(r.id)) ids.add(u.user_id);
+  // Bulk reads: current roles once per role, metadata 50 users per search call.
+  const rolesByUser = await currentRolesByUser(auth0);
+  for (const id of rolesByUser.keys()) ids.add(id);
   for (const u of await auth0.searchAllUsers("_exists_:app_metadata.apps")) ids.add(u.user_id);
 
   const cache: AccessCache = new Map();
@@ -145,6 +156,12 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
       failed.push({ userId: id, error: errorText(e) });
     }
   };
+  const bulk = await planUsers(db, auth0, [...ids], { rolesByUser, metadata: "search", cache });
+  for (const [id, p] of bulk.plans) {
+    planned.add(id);
+    if (planChanges(p)) plans.push(p);
+  }
+  // Whatever the bulk pass could not plan (not in the search index yet, linked away, errors): one by one.
   for (const id of [...ids]) await planOne(id);
   if (linked.length) await writeAudit(db, opts.actor ?? SYSTEM, "user.link.adopt", "system", "sync", { linked });
 

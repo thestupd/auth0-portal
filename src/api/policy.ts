@@ -105,3 +105,41 @@ export function linkProblem(
     return "That account already has other sign-in methods linked to it. Unlink them first.";
   return null;
 }
+
+// --- reconcile planning ---
+
+export type Plan = {
+  userId: string;
+  email: string | null;
+  add: string[];
+  remove: string[];
+  groups: string[];
+  apps: string[];
+  metadataChanged: boolean;
+  /** Apps the user would lose; used by the sync safety guard. */
+  losesApps: string[];
+};
+
+export const planChanges = (p: Plan) => p.add.length > 0 || p.remove.length > 0 || p.metadataChanged;
+
+/** What Auth0 must change so a user matches the portal, from both sides' current state. */
+export function planFrom(input: {
+  userId: string;
+  email?: string | null;
+  want: { roleIds: Iterable<string>; groups: string[]; apps: Iterable<string> };
+  have: { roleIds: Iterable<string>; groups?: string[]; apps?: string[] };
+}): Plan {
+  const apps = [...new Set(input.want.apps)].sort();
+  const { add, remove } = diffRoles(input.want.roleIds, input.have.roleIds);
+  const hadApps = input.have.apps ?? [];
+  return {
+    userId: input.userId,
+    email: input.email ?? null,
+    add,
+    remove,
+    groups: input.want.groups,
+    apps,
+    metadataChanged: !sameList(input.have.groups, input.want.groups) || !sameList(hadApps, apps),
+    losesApps: hadApps.filter((a) => !apps.includes(a)),
+  };
+}

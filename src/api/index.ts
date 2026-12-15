@@ -45,7 +45,7 @@ api.get("/me", async (c) => {
         await applyInvitesFor(db, c.get("auth0"), caller.sub, user.email, { id: caller.sub, email: caller.email });
     }
   }
-  const me = await userAccess(c, caller.sub);
+  const me = await userAccess(c, caller.sub, { full: false });
   const launchable = (await listApplications(c.get("auth0"))).flatMap((a) =>
     a.client?.launchUrl && me.apps.includes(a.key)
       ? [{ key: a.key, name: a.name, description: a.client.description, launchUrl: a.client.launchUrl }]

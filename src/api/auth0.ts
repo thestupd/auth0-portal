@@ -59,6 +59,16 @@ export type LogEvent = {
 
 let cached: { token: string; exp: number; key: string } | null = null;
 
+/**
+ * Short-lived cache for lists that change rarely and are read on almost every request
+ * (APIs, clients, roles, role permissions). Per isolate, 60 s; any write through this client to
+ * one of those endpoints clears it, so the portal's own edits show up at once in the same isolate.
+ */
+const LIST_TTL_MS = 60_000;
+const listCache = new Map<string, { exp: number; value: Promise<unknown> }>();
+const CACHED_WRITES = /^(resource-servers|clients|roles)\b/;
+export const clearListCache = () => listCache.clear();
+
 export class Auth0 {
   constructor(private env: Env) {}
 
@@ -83,6 +93,7 @@ export class Auth0 {
   }
 
   async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+    if (method !== "GET" && CACHED_WRITES.test(path)) listCache.clear();
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`https://${this.env.AUTH0_DOMAIN}/api/v2/${path}`, {
         method,
@@ -121,19 +132,29 @@ export class Auth0 {
     }
   }
 
+  /** `all()` through the short-lived list cache (see LIST_TTL_MS). */
+  private cachedAll<T>(path: string, key: string): Promise<T[]> {
+    const hit = listCache.get(path);
+    if (hit && hit.exp > Date.now()) return hit.value as Promise<T[]>;
+    const value = this.all<T>(path, key);
+    listCache.set(path, { exp: Date.now() + LIST_TTL_MS, value });
+    value.catch(() => listCache.delete(path)); // never cache a failure
+    return value;
+  }
+
   // --- resource servers (applications) ---
-  resourceServers = () => this.all<ResourceServer>("resource-servers", "resource_servers");
+  resourceServers = () => this.cachedAll<ResourceServer>("resource-servers", "resource_servers");
   clients = () =>
-    this.all<Client>(
+    this.cachedAll<Client>(
       "clients?fields=client_id,name,description,app_type,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
       "clients",
     );
 
   // --- roles ---
-  roles = () => this.all<Role>("roles", "roles");
+  roles = () => this.cachedAll<Role>("roles", "roles");
   role = (id: string) => this.call<Role>("GET", `roles/${encodeURIComponent(id)}`);
   rolePermissions = (id: string) =>
-    this.all<RolePermission>(`roles/${encodeURIComponent(id)}/permissions`, "permissions");
+    this.cachedAll<RolePermission>(`roles/${encodeURIComponent(id)}/permissions`, "permissions");
 
   // --- users ---
   user = (id: string) => this.call<User>("GET", `users/${encodeURIComponent(id)}`);
@@ -219,14 +240,14 @@ export class Auth0 {
   }
 
   /** Looks up many users by id in one search call. Unknown ids are skipped. */
-  async usersById(ids: string[]): Promise<Map<string, User>> {
+  async usersById(ids: string[], fields = "user_id,email,name,picture,blocked"): Promise<Map<string, User>> {
     const map = new Map<string, User>();
     for (let i = 0; i < ids.length; i += 50) {
       const chunk = ids.slice(i, i + 50);
       const q = `user_id:(${chunk.map((id) => `"${id.replace(/"/g, '\\"')}"`).join(" OR ")})`;
       const res = await this.call<User[]>(
         "GET",
-        `users?search_engine=v3&per_page=50&fields=user_id,email,name,picture,blocked&q=${encodeURIComponent(q)}`,
+        `users?search_engine=v3&per_page=50&fields=${fields}&q=${encodeURIComponent(q)}`,
       );
       for (const u of res) map.set(u.user_id, u);
     }
