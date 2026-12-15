@@ -298,7 +298,8 @@ console.log("5. Login page theme");
 
 // 5. .dev.vars
 const devVars = join(root, ".dev.vars");
-if (!existsSync(devVars)) {
+// Local convenience only: never write credentials to disk on a CI runner.
+if (!existsSync(devVars) && !process.env.CI) {
   writeFileSync(devVars, `AUTH0_MGMT_CLIENT_ID=${creds.id}\nAUTH0_MGMT_CLIENT_SECRET=${creds.secret}\n`, {
     mode: 0o600,
   });

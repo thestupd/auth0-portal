@@ -62,3 +62,10 @@ jobs:
         run: npx cf deploy --prebuilt --message "commit ${GITHUB_SHA::7}"
       - name: Smoke test
         run: curl -fsS "https://$PORTAL_HOST/api/config" > /dev/null
+      # Applies Auth0 changes from the repo (portal API, admin role, sign-in client, login action,
+      # login page theme). Idempotent; runs after the deploy so the theme's font and logo exist.
+      - name: Auth0 bootstrap
+        run: npm run bootstrap
+        env:
+          AUTH0_MGMT_CLIENT_ID: ${{ secrets.AUTH0_MGMT_CLIENT_ID }}
+          AUTH0_MGMT_CLIENT_SECRET: ${{ secrets.AUTH0_MGMT_CLIENT_SECRET }}

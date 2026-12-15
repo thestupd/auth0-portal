@@ -138,7 +138,8 @@ npm run deploy                           # first time: npm run build && npx cf d
 ### CI/CD
 
 `.github/workflows/ci.yml` checks every push and PR (Biome, build, tsc, tests). On `main`, a passing
-build applies D1 migrations, deploys, and smoke-tests `https://$PORTAL_HOST/api/config`.
+build applies D1 migrations, deploys, smoke-tests `https://$PORTAL_HOST/api/config`, then runs
+`npm run bootstrap` so Auth0 changes in the repo (login action, theme, clients) go live on merge.
 
 `main` is protected (ruleset "Protect main"): changes go through a pull request, the `check` job
 must pass, PRs are squash-merged, and force-pushes and deletion are blocked. Merging deploys.
@@ -150,7 +151,8 @@ gh pr create --fill && gh pr merge --squash --auto   # merges (and deploys) once
 GitHub settings: secret `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Workers Routes, DNS, Zone read
 on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` plus the settings in the table above. After
 `npm run bootstrap` changes `.env`, update the matching variables (`gh variable set NAME -b value`). The Auth0 Management
-credentials are not in GitHub: they stay on the Worker, and deploys keep them.
+credentials are also GitHub secrets (`AUTH0_MGMT_CLIENT_ID`, `AUTH0_MGMT_CLIENT_SECRET`), used only by the
+bootstrap step; the Worker keeps its own copy, which deploys leave untouched. Rotate both together.
 
 ## Tests
 
