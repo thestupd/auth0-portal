@@ -78,6 +78,8 @@ Nothing deployment-specific is in the code. Settings come from environment varia
 | `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin` |
 | `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                            |
 | `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                               |
+| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off |
+| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)      |
 
 Secrets are separate: `AUTH0_MGMT_CLIENT_ID` / `AUTH0_MGMT_CLIENT_SECRET` in `.dev.vars` locally and as
 Worker secrets in production.
@@ -121,6 +123,26 @@ Geist font, 6px controls, a 12px bordered card with no heavy shadow, and the por
 `npm run bootstrap` applies it. The font (`public/fonts/geist.woff2`, OFL) and logo (`public/logo.svg`) are
 served by the portal with CORS (`public/_headers`), so they appear once `PORTAL_HOST` is set and deployed.
 Rebuilding the screens with real shadcn components needs Auth0's Advanced Customizations (paid plan).
+
+## Remote MCP (quick changes from Claude)
+
+The Worker serves an MCP endpoint at `https://$PORTAL_HOST/mcp` (Streamable HTTP). MCP clients act as
+you through the portal's own API, so your portal permissions apply and every change is in the audit
+log under your name.
+
+- Connect: Claude Code `claude mcp add --transport http iam-portal https://<PORTAL_HOST>/mcp`, then
+  `/mcp` to sign in; claude.ai: Settings > Connectors > Add custom connector with the same URL.
+- Sign-in: the Worker is the OAuth server MCP clients see (discovery, dynamic registration, client
+  metadata documents; `@cloudflare/workers-oauth-provider`, state in the `OAUTH_KV` namespace). It
+  shows a consent page naming the client and where access goes, then sends you to Auth0 with the
+  "IAM Portal MCP" client. MCP tokens last an hour and refresh for 30 days.
+- Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
+  `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
+  `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `list_roles`,
+  `list_applications`, `audit_log`, `run_sync`, and `api_request` for any other route. Users can be
+  named by email, groups and roles by name.
+- Code: `src/mcp/remote.ts` (OAuth, consent page, endpoint), `src/mcp/tools.ts` (tools).
+  Locally it works at `http://localhost:3000/mcp` under `npm run dev`.
 
 ## Deploy
 

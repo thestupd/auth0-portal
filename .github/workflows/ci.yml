@@ -14,6 +14,8 @@ env:
   BOOTSTRAP_ADMIN_EMAIL: ${{ vars.BOOTSTRAP_ADMIN_EMAIL }}
   D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
   PORTAL_HOST: ${{ vars.PORTAL_HOST }}
+  AUTH0_MCP_CLIENT_ID: ${{ vars.AUTH0_MCP_CLIENT_ID }}
+  OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID }}
 
 jobs:
   check:

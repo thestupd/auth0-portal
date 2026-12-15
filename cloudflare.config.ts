@@ -15,7 +15,8 @@ export default defineConfig({
   worker: {
     name: "iam-portal",
     compatibilityDate: "2026-12-08",
-    compatibilityFlags: ["nodejs_compat"],
+    // global_fetch_strictly_public: MCP client metadata documents are fetched from the internet only.
+    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
     // /api/* -> Hono, everything else -> TanStack Start (see src/server.ts).
     entrypoint: "./src/server.ts",
     observability: { enabled: true },
@@ -36,6 +37,10 @@ export default defineConfig({
       AUTH0_DEFAULT_CONNECTIONS: bindings.text(env("AUTH0_DEFAULT_CONNECTIONS", "google-oauth2")),
       // May claim the administrator role once, while no administrator exists. Empty: nobody.
       BOOTSTRAP_ADMIN_EMAIL: bindings.text(env("BOOTSTRAP_ADMIN_EMAIL", "").toLowerCase()),
+      // Remote MCP (/mcp): the "IAM Portal MCP" Auth0 client (public, written to .env by bootstrap)
+      // and the KV namespace holding OAuth clients, grants and tokens. Empty client id: no /mcp.
+      AUTH0_MCP_CLIENT_ID: bindings.text(env("AUTH0_MCP_CLIENT_ID", "")),
+      OAUTH_KV: bindings.kv({ id: env("OAUTH_KV_ID") }),
       // Management API (M2M) credentials: .dev.vars locally, secrets in production.
       AUTH0_MGMT_CLIENT_ID: bindings.secret(),
       AUTH0_MGMT_CLIENT_SECRET: bindings.secret(),

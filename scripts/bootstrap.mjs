@@ -131,6 +131,7 @@ if (!rs) {
     enforce_policies: true,
     token_dialect: "access_token_authz",
     skip_consent_for_verifiable_first_party_clients: true,
+    allow_offline_access: true, // refresh tokens for the remote MCP sign-in
     scopes,
   });
   log(`created ${AUDIENCE}`);
@@ -142,6 +143,7 @@ if (!rs) {
     enforce_policies: true,
     token_dialect: "access_token_authz",
     skip_consent_for_verifiable_first_party_clients: true,
+    allow_offline_access: true, // refresh tokens for the remote MCP sign-in
   });
   log(`ok ${AUDIENCE}`);
 }
@@ -203,6 +205,37 @@ writeFileSync(envPath, envText.trimStart(), { mode: 0o600 });
 log(
   `wrote AUTH0_SPA_CLIENT_ID${ADMIN ? " and BOOTSTRAP_ADMIN_EMAIL" : ""} to .env (copy to CI variables if they changed)`,
 );
+
+// 3b. MCP client: the remote MCP endpoint (/mcp) signs people in through it (auth code + PKCE).
+console.log("3b. MCP sign-in client");
+let mcp = clients.find((c) => c.client_metadata?.iam_portal === "mcp");
+const mcpCallbacks = origins.map((o) => `${o}/oauth/callback`);
+const mcpBody = {
+  name: "IAM Portal MCP",
+  description: "Remote MCP endpoint (/mcp): MCP clients act as you through the portal API.",
+  app_type: "native",
+  callbacks: mcpCallbacks,
+  allowed_logout_urls: [],
+  grant_types: ["authorization_code", "refresh_token"],
+  token_endpoint_auth_method: "none",
+  oidc_conformant: true,
+  jwt_configuration: { alg: "RS256", lifetime_in_seconds: 36000 },
+  refresh_token: spaBody.refresh_token,
+  client_metadata: { iam_portal: "mcp" },
+};
+if (!mcp) {
+  mcp = await api("POST", "clients", mcpBody);
+  log(`created client ${mcp.client_id}`);
+} else {
+  await api("PATCH", `clients/${mcp.client_id}`, mcpBody);
+  log(`ok client ${mcp.client_id} (callbacks: ${mcpCallbacks.join(", ")})`);
+}
+if (google) await api("PATCH", `connections/${google.id}/clients`, [{ client_id: mcp.client_id, status: true }]);
+if (!process.env.CI) {
+  setEnv("AUTH0_MCP_CLIENT_ID", mcp.client_id);
+  writeFileSync(envPath, envText.trimStart(), { mode: 0o600 });
+  log("wrote AUTH0_MCP_CLIENT_ID to .env (copy to CI variables if it changed)");
+}
 
 // 4. login action
 console.log("4. Login action rbac-claims");
