@@ -1,6 +1,8 @@
 name: CI/CD
 on:
+  # main deploys on push; other branches are checked through their pull request.
   push:
+    branches: [main]
   pull_request:
 
 jobs:
