@@ -11,7 +11,9 @@
 //   3. the portal's SPA sign-in client (localhost:3000 + --url), Google enabled;
 //      its id is written to .env (AUTH0_SPA_CLIENT_ID)
 //   4. the `rbac-claims` post-login action (auth0/actions/rbac-claims.js), deployed and bound
-//   5. .dev.vars with the Management credentials, if missing
+//   5. the Universal Login theme (auth0/branding/theme.json: shadcn zinc look, Geist, the portal
+//      logo) and tenant branding colors; font and logo are served from https://$PORTAL_HOST
+//   5b. .dev.vars with the Management credentials, if missing
 //   6. with --admin: writes BOOTSTRAP_ADMIN_EMAIL to .env, so that person can claim the admin
 //      role once from the portal's home page (only while no administrator exists)
 //
@@ -230,6 +232,31 @@ if (!bindings.some((b) => b.action?.id === action.id)) {
   });
 }
 log("deployed and bound");
+
+// 5. login page theme
+console.log("5. Login page theme");
+{
+  // Font and logo are served by the deployed portal; without PORTAL_HOST the theme goes on without them.
+  const fill = (v) => (typeof v === "string" ? v.replaceAll("{{PORTAL_URL}}", URL_ARG ?? "") : v);
+  const theme = JSON.parse(readFileSync(join(root, "auth0/branding/theme.json"), "utf8"));
+  theme.fonts.font_url = URL_ARG ? fill(theme.fonts.font_url) : "";
+  theme.widget.logo_url = URL_ARG ? fill(theme.widget.logo_url) : "";
+  let current = null;
+  try {
+    current = await api("GET", "branding/themes/default");
+  } catch (e) {
+    if (!String(e.message).includes("404")) throw e;
+  }
+  if (current) await api("PATCH", `branding/themes/${current.themeId}`, theme);
+  else current = await api("POST", "branding/themes", theme);
+  // The tenant-wide branding colors are used outside the theme (page background, accents).
+  await api("PATCH", "branding", {
+    colors: { primary: theme.colors.primary_button, page_background: theme.page_background.background_color },
+  });
+  log(
+    `ok theme ${current.themeId}${URL_ARG ? ` (font and logo from ${URL_ARG})` : " (no font or logo: set PORTAL_HOST)"}`,
+  );
+}
 
 // 5. .dev.vars
 const devVars = join(root, ".dev.vars");

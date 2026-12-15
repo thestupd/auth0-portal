@@ -96,6 +96,14 @@ npm run dev                              # open http://iam.localhost:3000 (plain
 Sign in, then press **Become administrator** on the home page (only offered to `BOOTSTRAP_ADMIN_EMAIL`, and only while
 no administrator exists).
 
+## Login page look
+
+The Auth0 login page uses a theme in `auth0/branding/theme.json` that follows shadcn/ui's zinc palette:
+Geist font, 6px controls, a 12px bordered card with no heavy shadow, and the portal's logo.
+`npm run bootstrap` applies it. The font (`public/fonts/geist.woff2`, OFL) and logo (`public/logo.svg`) are
+served by the portal with CORS (`public/_headers`), so they appear once `PORTAL_HOST` is set and deployed.
+Rebuilding the screens with real shadcn components needs Auth0's Advanced Customizations (paid plan).
+
 ## Deploy
 
 `npm run deploy` refuses to run unless `AUTH0_DOMAIN`, `AUTH0_SPA_CLIENT_ID`, `D1_DATABASE_ID` and

@@ -1,0 +1,58 @@
+{
+  "displayName": "IAM Portal (shadcn zinc)",
+  "borders": {
+    "button_border_radius": 6,
+    "button_border_weight": 1,
+    "buttons_style": "rounded",
+    "input_border_radius": 6,
+    "input_border_weight": 1,
+    "inputs_style": "rounded",
+    "show_widget_shadow": false,
+    "widget_border_weight": 1,
+    "widget_corner_radius": 12
+  },
+  "colors": {
+    "base_focus_color": "#18181b",
+    "base_hover_color": "#27272a",
+    "body_text": "#71717a",
+    "captcha_widget_theme": "light",
+    "error": "#dc2626",
+    "header": "#09090b",
+    "icons": "#71717a",
+    "input_background": "#ffffff",
+    "input_border": "#e4e4e7",
+    "input_filled_text": "#09090b",
+    "input_labels_placeholders": "#71717a",
+    "links_focused_components": "#18181b",
+    "primary_button": "#18181b",
+    "primary_button_label": "#fafafa",
+    "secondary_button_border": "#e4e4e7",
+    "secondary_button_label": "#09090b",
+    "success": "#16a34a",
+    "widget_background": "#ffffff",
+    "widget_border": "#e4e4e7"
+  },
+  "fonts": {
+    "font_url": "{{PORTAL_URL}}/fonts/geist.woff2",
+    "reference_text_size": 16,
+    "title": { "bold": true, "size": 150 },
+    "subtitle": { "bold": false, "size": 87.5 },
+    "body_text": { "bold": false, "size": 87.5 },
+    "buttons_text": { "bold": true, "size": 87.5 },
+    "input_labels": { "bold": false, "size": 87.5 },
+    "links": { "bold": true, "size": 87.5 },
+    "links_style": "normal"
+  },
+  "page_background": {
+    "background_color": "#f4f4f5",
+    "background_image_url": "",
+    "page_layout": "center"
+  },
+  "widget": {
+    "header_text_alignment": "center",
+    "logo_height": 48,
+    "logo_position": "center",
+    "logo_url": "{{PORTAL_URL}}/logo.svg",
+    "social_buttons_layout": "bottom"
+  }
+}

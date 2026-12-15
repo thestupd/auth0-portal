@@ -1,0 +1,6 @@
+# The Auth0 login page (another origin) loads the font and logo from here.
+/fonts/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable
+/logo.svg
+  Access-Control-Allow-Origin: *
