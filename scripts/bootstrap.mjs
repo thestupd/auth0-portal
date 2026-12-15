@@ -3,6 +3,8 @@
 //
 //   node scripts/bootstrap.mjs [--url https://iam.example.com] [--admin you@example.com]
 //
+// --url defaults to https://$PORTAL_HOST (from the shell or .env), if set.
+//
 // Ensures, idempotently:
 //   1. the portal API `api://iam-portal` with the portal permissions
 //   2. the "IAM Administrator" role holding all of them
@@ -25,7 +27,9 @@ const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : undefined;
 };
-const URL_ARG = arg("url")?.replace(/\/$/, "");
+if (existsSync(join(root, ".env"))) process.loadEnvFile(join(root, ".env"));
+const PORTAL_HOST = process.env.PORTAL_HOST?.trim();
+const URL_ARG = (arg("url") ?? (PORTAL_HOST ? `https://${PORTAL_HOST}` : undefined))?.replace(/\/$/, "");
 const ADMIN = arg("admin");
 
 const configPath = join(root, "cloudflare.config.ts");

@@ -1,4 +1,11 @@
+import { existsSync } from "node:fs";
 import { bindings, defineConfig, triggers } from "cf/config";
+
+// Deployment settings come from the environment: the shell, or a git-ignored .env
+// (see .env.example). PORTAL_HOST is the production hostname, e.g. iam.example.com;
+// unset, the Worker gets no custom domain (local dev, workers.dev).
+if (existsSync(".env")) process.loadEnvFile(".env");
+const PORTAL_HOST = process.env.PORTAL_HOST?.trim();
 
 const D1_DATABASE_ID = "af4d6ee9-eea1-44e3-ab80-9812e753777e";
 
@@ -10,7 +17,7 @@ export default defineConfig({
     // /api/* -> Hono, everything else -> TanStack Start (see src/server.ts).
     entrypoint: "./src/server.ts",
     observability: { enabled: true },
-    domains: ["iam.stupd.dev"],
+    domains: PORTAL_HOST ? [PORTAL_HOST] : [],
     // Keep in step with HOURLY_CRON / DAILY_CRON in src/api/jobs.ts.
     triggers: [
       triggers.scheduled({ schedule: "17 * * * *" }), // expire access, apply invites

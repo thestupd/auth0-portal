@@ -6,7 +6,7 @@
     "dev": "vite dev --port 3000",
     "build": "vite build",
     "preview": "npm run build && vite preview",
-    "deploy": "npm run build && cf deploy",
+    "deploy": "node scripts/check-deploy-env.mjs && npm run build && cf deploy",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint",
     "format": "biome format --write",

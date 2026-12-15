@@ -79,13 +79,18 @@ no administrator exists).
 
 ## Deploy
 
+The production hostname is not in the code: set `PORTAL_HOST` in `.env` (copy `.env.example`)
+or in the shell. `cloudflare.config.ts` attaches it as the Worker's custom domain, `npm run bootstrap`
+adds `https://$PORTAL_HOST` to the sign-in client, and `npm run deploy` refuses to run without it
+(deploying without it would detach the domain).
+
 ```sh
 npx cf login
-npx cf d1 create iam-portal              # put the id in cloudflare.config.ts (D1_DATABASE_ID)
+cp .env.example .env                     # set PORTAL_HOST=iam.example.com
+npx cf d1 create --name iam-portal       # put the id in cloudflare.config.ts (D1_DATABASE_ID)
 npm run db:migrate:remote
-npx cf workers secrets update   # AUTH0_MGMT_CLIENT_ID and AUTH0_MGMT_CLIENT_SECRET
-npm run bootstrap -- --url https://iam.example.com   # adds the production URL to the SPA client
-npm run deploy
+npm run bootstrap                        # adds https://$PORTAL_HOST to the SPA client
+npm run deploy                           # first time: npm run build && npx cf deploy --prebuilt --secrets-file .dev.vars
 ```
 
 ## Tests
