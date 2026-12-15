@@ -1,7 +1,8 @@
-name: CI
+name: CI/CD
 on:
   push:
   pull_request:
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -9,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npx biome ci
@@ -17,3 +18,41 @@ jobs:
       - run: npm run build
       - run: npx tsc --noEmit
       - run: npm test
+
+  # Every push to main that passes the checks is deployed to Cloudflare.
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ vars.PORTAL_HOST }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PORTAL_HOST: ${{ vars.PORTAL_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-deploy-env.mjs
+      - run: npm run build
+      - run: npm run db:migrate:remote
+      - name: Deploy
+        env:
+          AUTH0_MGMT_CLIENT_ID: ${{ secrets.AUTH0_MGMT_CLIENT_ID }}
+          AUTH0_MGMT_CLIENT_SECRET: ${{ secrets.AUTH0_MGMT_CLIENT_SECRET }}
+        run: |
+          umask 077
+          secrets="$RUNNER_TEMP/worker-secrets.json"
+          node -e 'const e=process.env;require("fs").writeFileSync(process.argv[1],JSON.stringify({AUTH0_MGMT_CLIENT_ID:e.AUTH0_MGMT_CLIENT_ID,AUTH0_MGMT_CLIENT_SECRET:e.AUTH0_MGMT_CLIENT_SECRET}))' "$secrets"
+          npx cf deploy --prebuilt --secrets-file "$secrets" --message "commit ${GITHUB_SHA::7}"
+          rm -f "$secrets"
+      - name: Smoke test
+        run: curl -fsS "https://$PORTAL_HOST/api/config" > /dev/null
