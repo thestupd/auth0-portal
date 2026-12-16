@@ -22,7 +22,7 @@ api.onError((err, c) => {
 
 /** Public: what the browser needs to start sign-in. */
 api.get("/config", (c) =>
-  c.json({ domain: c.env.AUTH0_DOMAIN, clientId: c.env.AUTH0_SPA_CLIENT_ID, audience: c.env.AUTH0_AUDIENCE }),
+  c.json({ domain: c.env.AUTH0_LOGIN_DOMAIN, clientId: c.env.AUTH0_SPA_CLIENT_ID, audience: c.env.AUTH0_AUDIENCE }),
 );
 
 api.use("/*", authenticate);

@@ -20,7 +20,9 @@ export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) throw new HTTPException(401, { message: "Missing bearer token" });
 
-  const domain = c.env.AUTH0_DOMAIN;
+  // Users sign in on the custom domain; tokens issued before the switch name the tenant domain.
+  // Both are the same tenant with the same signing keys, so either issuer is accepted.
+  const domain = c.env.AUTH0_LOGIN_DOMAIN;
   let jwks = jwksByDomain.get(domain);
   if (!jwks) {
     jwks = createRemoteJWKSet(new URL(`https://${domain}/.well-known/jwks.json`));
@@ -28,7 +30,7 @@ export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   }
   try {
     const { payload } = await jwtVerify(token, jwks, {
-      issuer: `https://${domain}/`,
+      issuer: [...new Set([`https://${domain}/`, `https://${c.env.AUTH0_DOMAIN}/`])],
       audience: c.env.AUTH0_AUDIENCE,
     });
     c.set("caller", {

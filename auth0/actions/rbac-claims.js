@@ -9,17 +9,29 @@
  *    roles to the primary on its nightly sync.
  *
  * 2. Access. Reads what the IAM portal wrote to app_metadata:
- *      groups  string[]  group names            -> `groups` claim (ID + access token)
+ *      groups  string[]  group names            -> `https://stupd.dev/groups` claim (ID + access token)
  *      apps    string[]  app keys the user holds the `access` permission for
  *    Signing in to a client that carries client_metadata.app_identifier is only allowed when that
  *    key is in `apps`. Clients without it (the portal itself, Management, Default App) are not gated.
  *
  * Per-API permissions are added to access tokens by Auth0 (RBAC enabled on each API).
  *
+ * Claim names are namespaced (CLAIM_NS) because Auth0 reserves `groups`, `roles` and `permissions`
+ * and silently leaves them out of tokens when an Action sets them.
+ *
+ * 3. Permissions for SSO apps. Clients with an app_identifier also get a
+ *    `https://stupd.dev/permissions` claim in the ID token: only the permissions the user holds
+ *    on that app's own API (api://<app_identifier>), without any prefix, e.g. ArgoCD gets
+ *    ["access", "system:administrator"]. Same shape as the old access-portal `permissions` claim.
+ *    Apps that only read the ID token (ArgoCD, Cloudflare Access) match on it. Needs the
+ *    Management API secrets below; without them the claim is left out.
+ *
  * Secrets (set by bootstrap): DOMAIN, MGMT_CLIENT_ID, MGMT_CLIENT_SECRET for the
  * "IAM Portal login action" client (read:users, update:users, read:roles). Without them,
  * linking is skipped and only step 2 runs.
  */
+const CLAIM_NS = "https://stupd.dev/";
+
 exports.onExecutePostLogin = async (event, api) => {
   let user = event.user;
   let roles = event.authorization?.roles || [];
@@ -52,11 +64,35 @@ exports.onExecutePostLogin = async (event, api) => {
     return;
   }
 
-  api.idToken.setCustomClaim("groups", groups);
-  api.idToken.setCustomClaim("roles", roles);
-  api.accessToken.setCustomClaim("groups", groups);
+  api.idToken.setCustomClaim(`${CLAIM_NS}groups`, groups);
+  api.idToken.setCustomClaim(`${CLAIM_NS}roles`, roles);
+  api.accessToken.setCustomClaim(`${CLAIM_NS}groups`, groups);
   if (user.email) api.accessToken.setCustomClaim("email", user.email);
+
+  if (appId) {
+    try {
+      const permissions = await userPermissions(event, api, user.user_id, `api://${appId}`);
+      if (permissions) api.idToken.setCustomClaim(`${CLAIM_NS}permissions`, permissions);
+    } catch (e) {
+      // Never block a sign-in over this claim.
+      console.log(`permissions claim skipped: ${e.message}`);
+    }
+  }
 };
+
+/** The user's permissions on one API (audience); null without Management API secrets. */
+async function userPermissions(event, api, userId, audience) {
+  const s = event.secrets || {};
+  if (!s.DOMAIN || !s.MGMT_CLIENT_ID || !s.MGMT_CLIENT_SECRET) return null;
+  const call = await managementApi(event, api);
+  const out = [];
+  for (let page = 0; page < 10; page++) {
+    const batch = await call("GET", `users/${encodeURIComponent(userId)}/permissions?per_page=100&page=${page}`);
+    for (const p of batch) if (p.resource_server_identifier === audience) out.push(p.permission_name);
+    if (batch.length < 100) break;
+  }
+  return [...new Set(out)].sort();
+}
 
 /**
  * Returns { primary, roles } when this sign-in was moved to another (primary) account,

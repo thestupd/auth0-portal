@@ -53,7 +53,7 @@ function claims(jwt: string): Record<string, unknown> {
 }
 
 async function auth0Token(env: Env, params: Record<string, string>): Promise<Auth0Tokens & { ok: boolean }> {
-  const res = await fetch(`https://${env.AUTH0_DOMAIN}/oauth/token`, {
+  const res = await fetch(`https://${env.AUTH0_LOGIN_DOMAIN}/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: env.AUTH0_MCP_CLIENT_ID, ...params }),
@@ -159,7 +159,7 @@ async function authorize(request: Request, env: McpEnv) {
     data: { verifier },
     headers: approved.headers,
   });
-  const to = new URL(`https://${env.AUTH0_DOMAIN}/authorize`);
+  const to = new URL(`https://${env.AUTH0_LOGIN_DOMAIN}/authorize`);
   to.search = new URLSearchParams({
     response_type: "code",
     client_id: env.AUTH0_MCP_CLIENT_ID,

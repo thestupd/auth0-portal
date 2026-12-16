@@ -307,11 +307,13 @@ log("deployed and bound");
 // 5. login page theme
 console.log("5. Login page theme");
 {
-  // Font and logo are served by the deployed portal; without PORTAL_HOST the theme goes on without them.
+  // The font is served by the deployed portal; without PORTAL_HOST the theme goes on without it.
+  // The logo lives in R2 at files.stupd.dev (absolute URL), unless theme.json points it at {{PORTAL_URL}}.
   const fill = (v) => (typeof v === "string" ? v.replaceAll("{{PORTAL_URL}}", URL_ARG ?? "") : v);
   const theme = JSON.parse(readFileSync(join(root, "auth0/branding/theme.json"), "utf8"));
   theme.fonts.font_url = URL_ARG ? fill(theme.fonts.font_url) : "";
-  theme.widget.logo_url = URL_ARG ? fill(theme.widget.logo_url) : "";
+  if (theme.widget.logo_url.includes("{{PORTAL_URL}}"))
+    theme.widget.logo_url = URL_ARG ? fill(theme.widget.logo_url) : "";
   let current = null;
   try {
     current = await api("GET", "branding/themes/default");
@@ -323,6 +325,7 @@ console.log("5. Login page theme");
   // The tenant-wide branding colors are used outside the theme (page background, accents).
   await api("PATCH", "branding", {
     colors: { primary: theme.colors.primary_button, page_background: theme.page_background.background_color },
+    logo_url: "https://files.stupd.dev/branding/sso-logo.png",
   });
   log(
     `ok theme ${current.themeId}${URL_ARG ? ` (font and logo from ${URL_ARG})` : " (no font or logo: set PORTAL_HOST)"}`,

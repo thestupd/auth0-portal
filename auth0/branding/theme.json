@@ -52,7 +52,7 @@
     "header_text_alignment": "center",
     "logo_height": 48,
     "logo_position": "center",
-    "logo_url": "{{PORTAL_URL}}/logo.svg",
+    "logo_url": "https://files.stupd.dev/branding/sso-logo.svg",
     "social_buttons_layout": "bottom"
   }
 }

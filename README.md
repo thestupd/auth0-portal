@@ -69,17 +69,18 @@ scripts/bootstrap.mjs    Auth0 setup (idempotent)
 Nothing deployment-specific is in the code. Settings come from environment variables: a git-ignored
 `.env` locally (copy `.env.example`, which explains each one), GitHub repo variables in CI.
 
-| Variable                    | Required  | Notes                                                                 |
-| --------------------------- | --------- | --------------------------------------------------------------------- |
-| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain                                                   |
-| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                              |
-| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                             |
-| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address          |
-| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin` |
-| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                            |
-| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                               |
-| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off |
-| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)      |
+| Variable                    | Required  | Notes                                                                  |
+| --------------------------- | --------- | ---------------------------------------------------------------------- |
+| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain; Management API                                    |
+| `AUTH0_LOGIN_DOMAIN`        | no        | Auth0 custom domain for sign-in and token issuer; default AUTH0_DOMAIN |
+| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                               |
+| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                              |
+| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address           |
+| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`  |
+| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                             |
+| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                |
+| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off  |
+| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)       |
 
 Secrets are separate: `AUTH0_MGMT_CLIENT_ID` / `AUTH0_MGMT_CLIENT_SECRET` in `.dev.vars` locally and as
 Worker secrets in production.
@@ -119,9 +120,10 @@ Adding a member by email only matches accounts with a verified email; otherwise 
 ## Login page look
 
 The Auth0 login page uses a theme in `auth0/branding/theme.json` that follows shadcn/ui's zinc palette:
-Geist font, 6px controls, a 12px bordered card with no heavy shadow, and the portal's logo.
-`npm run bootstrap` applies it. The font (`public/fonts/geist.woff2`, OFL) and logo (`public/logo.svg`) are
-served by the portal with CORS (`public/_headers`), so they appear once `PORTAL_HOST` is set and deployed.
+Geist font, 6px controls, a 12px bordered card with no heavy shadow, and the stupd "s." logo (R2: files.stupd.dev/branding/sso-logo.svg).
+`npm run bootstrap` applies it. The font (`public/fonts/geist.woff2`, OFL) is
+served by the portal with CORS (`public/_headers`), so it appears once `PORTAL_HOST` is set and deployed.
+The login logo is served from R2 (`stupd-files` bucket, `branding/sso-logo.svg`; `sso-logo.png` for tenant branding).
 Rebuilding the screens with real shadcn components needs Auth0's Advanced Customizations (paid plan).
 
 ## Remote MCP (quick changes from Claude)

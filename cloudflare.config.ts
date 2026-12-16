@@ -29,7 +29,10 @@ export default defineConfig({
     env: {
       // Local D1 state is keyed by this id too: re-run `npm run db:migrate:local` after changing it.
       DB: bindings.d1({ name: "iam-portal", id: env("D1_DATABASE_ID") }),
+      // Tenant domain (*.auth0.com): Management API and M2M tokens. Custom domains don't serve it.
       AUTH0_DOMAIN: bindings.text(env("AUTH0_DOMAIN")),
+      // Where users sign in and the issuer of their tokens: the Auth0 custom domain, if any.
+      AUTH0_LOGIN_DOMAIN: bindings.text(env("AUTH0_LOGIN_DOMAIN", "") || env("AUTH0_DOMAIN")),
       AUTH0_AUDIENCE: bindings.text(env("AUTH0_AUDIENCE", "api://iam-portal")),
       // The portal's own SPA client id (public). Written to .env by `npm run bootstrap`.
       AUTH0_SPA_CLIENT_ID: bindings.text(env("AUTH0_SPA_CLIENT_ID")),

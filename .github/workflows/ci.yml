@@ -8,6 +8,7 @@ on:
 # Deployment settings (see .env.example): GitHub repo variables.
 env:
   AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
+  AUTH0_LOGIN_DOMAIN: ${{ vars.AUTH0_LOGIN_DOMAIN }}
   AUTH0_SPA_CLIENT_ID: ${{ vars.AUTH0_SPA_CLIENT_ID }}
   AUTH0_AUDIENCE: ${{ vars.AUTH0_AUDIENCE }}
   AUTH0_DEFAULT_CONNECTIONS: ${{ vars.AUTH0_DEFAULT_CONNECTIONS }}
