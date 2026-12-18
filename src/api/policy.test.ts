@@ -9,9 +9,12 @@ import {
   planChanges,
   planFrom,
   sameList,
+  serviceClientId,
   splitUserId,
   syncGuard,
   toDbTime,
+  tokenPermissions,
+  withheldPortalPermissions,
 } from "./policy";
 
 const now = new Date("2026-12-15T10:00:00Z");
@@ -144,5 +147,42 @@ describe("planFrom", () => {
     expect(
       planFrom({ userId: "u", want: { roleIds: [], groups: [], apps: [] }, have: { roleIds: [] } }).metadataChanged,
     ).toBe(false);
+  });
+});
+
+describe("tokenPermissions", () => {
+  it("reads permissions from a user token and ignores its scope", () => {
+    expect(tokenPermissions({ permissions: ["users:read"], scope: "openid profile" })).toEqual(["users:read"]);
+  });
+  it("reads a service account's scope, merged with any permissions claim", () => {
+    expect(
+      tokenPermissions({ gty: "client-credentials", scope: "users:read groups:read", permissions: ["users:read"] }),
+    ).toEqual(["users:read", "groups:read"]);
+  });
+  it("tolerates missing or malformed claims", () => {
+    expect(tokenPermissions({})).toEqual([]);
+    expect(tokenPermissions({ permissions: "users:read", gty: "client-credentials", scope: 3 })).toEqual([]);
+  });
+});
+
+describe("serviceClientId", () => {
+  it("is null for user tokens", () => {
+    expect(serviceClientId({ sub: "google-oauth2|1", azp: "spa" })).toBeNull();
+  });
+  it("uses azp, else the sub of a client-credentials token", () => {
+    expect(serviceClientId({ gty: "client-credentials", azp: "abc", sub: "abc@clients" })).toBe("abc");
+    expect(serviceClientId({ gty: "client-credentials", sub: "abc@clients" })).toBe("abc");
+  });
+});
+
+describe("withheldPortalPermissions", () => {
+  const held = new Set(["users:read", "applications:write"]);
+  it("withholds portal permissions the caller lacks", () => {
+    expect(withheldPortalPermissions("iam-portal", "iam-portal", ["users:read", "roles:assign"], held)).toEqual([
+      "roles:assign",
+    ]);
+  });
+  it("withholds nothing for other applications", () => {
+    expect(withheldPortalPermissions("argocd", "iam-portal", ["sync", "admin"], held)).toEqual([]);
   });
 });

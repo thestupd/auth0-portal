@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { auditLog, invites } from "../db";
 import { P } from "../shared/permissions";
-import { audit } from "./audit";
+import { actorOf, audit } from "./audit";
 import { canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
 import { applyInvitesFor, syncAll } from "./jobs";
@@ -30,6 +30,7 @@ api.use("/*", authenticate);
 /** The caller's own access, plus the applications they can launch. */
 api.get("/me", async (c) => {
   const caller = c.get("caller");
+  if (caller.service) throw new HTTPException(403, { message: "A service account has no portal profile" });
   // First visit after being invited: turn invites into memberships. Only for the
   // verified email Auth0 holds for this account, never the token's claim alone.
   if (caller.email) {
@@ -85,7 +86,7 @@ api.post("/sync", requirePermission(P.rolesAssign), async (c) => {
   return c.json(
     await syncAll(c.get("db"), c.get("auth0"), {
       force: body.force === true,
-      actor: { id: caller.sub, email: caller.email },
+      actor: actorOf(caller),
     }),
   );
 });

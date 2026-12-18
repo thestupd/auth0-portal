@@ -1,0 +1,269 @@
+import { Bot, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import {
+  Badge,
+  Button,
+  Card,
+  CheckList,
+  CopyValue,
+  Dialog,
+  EmptyState,
+  ErrorNote,
+  Field,
+  FormDialog,
+  Input,
+  Table,
+  Td,
+  useConfirm,
+} from "@/components/ui";
+import { type Application, type ServiceAccount, type ServiceAccountCredentials, useAction, useGet } from "@/lib/api";
+import { useCan, useMe } from "@/lib/me";
+import { P, PORTAL_APP } from "@/shared/permissions";
+
+type Form = { name: string; description: string; permissions: string[] };
+const blank: Form = { name: "", description: "", permissions: [] };
+
+/** An application's service accounts: machine clients that call its API with the client-credentials grant. */
+export function ServiceAccounts({ app }: { app: Application }) {
+  const can = useCan();
+  const { data: me } = useMe();
+  const confirm = useConfirm();
+  const path = `/applications/${app.key}/service-accounts`;
+  const { data, error, isLoading } = useGet<ServiceAccount[]>(path);
+  // null: closed; "new": creating; otherwise the account being edited.
+  const [editing, setEditing] = useState<ServiceAccount | "new" | null>(null);
+  const [form, setForm] = useState<Form>(blank);
+  const [shown, setShown] = useState<{ name: string; creds: ServiceAccountCredentials } | null>(null);
+
+  const create = useAction(
+    (api, body: Form) =>
+      api<{ account: ServiceAccount; credentials: ServiceAccountCredentials }>(path, { method: "POST", body }),
+    { success: (_, v) => `Service account ${v.name} created` },
+  );
+  const update = useAction(
+    (api, { clientId, body }: { clientId: string; body: Form }) =>
+      api(`${path}/${encodeURIComponent(clientId)}`, { method: "PATCH", body }),
+    { success: (_, v) => `Service account ${v.body.name} saved` },
+  );
+  const rotate = useAction((api, sa: ServiceAccount) =>
+    api<ServiceAccountCredentials>(`${path}/${encodeURIComponent(sa.clientId)}/rotate-secret`, { method: "POST" }),
+  );
+  const remove = useAction(
+    (api, sa: ServiceAccount) => api(`${path}/${encodeURIComponent(sa.clientId)}`, { method: "DELETE" }),
+    { success: (_, v) => `Service account ${v.name} deleted` },
+  );
+
+  const manage = can(P.applicationsWrite) && can(P.rolesAssign);
+  const canDelete = can(P.applicationsWrite);
+  // A portal service account can only get portal permissions the creator holds (the API enforces it).
+  const held = new Set<string>(me?.portalPermissions ?? []);
+  const grantable = (value: string) => app.key !== PORTAL_APP || held.has(value);
+  const options = app.permissions.map((p) => ({
+    value: p.value,
+    label: <code className="font-mono text-xs">{p.value}</code>,
+    hint: grantable(p.value)
+      ? p.value === "access"
+        ? "The application's sign-in permission"
+        : p.description
+      : "You do not hold this permission, so you cannot give it",
+  }));
+  const open = (sa: ServiceAccount | "new") => {
+    setForm(sa === "new" ? blank : { name: sa.name, description: sa.description, permissions: sa.permissions });
+    setEditing(sa);
+  };
+  const submit = () => {
+    if (editing === "new")
+      create.mutate(form, {
+        onSuccess: (r) => {
+          setEditing(null);
+          setShown({ name: r.account.name, creds: r.credentials });
+        },
+      });
+    else if (editing) update.mutate({ clientId: editing.clientId, body: form }, { onSuccess: () => setEditing(null) });
+  };
+  // Unchecking a permission you do not hold is allowed; checking one is not.
+  const before = editing && editing !== "new" ? editing.permissions : [];
+  const blocked = form.permissions.filter((p) => !before.includes(p) && !grantable(p));
+
+  return (
+    <Card
+      flush
+      title={`Service accounts · ${data?.length ?? 0}`}
+      description={
+        <>
+          For scripts, CI and other services that call <code className="font-mono">{app.audience}</code> without a
+          person: they get tokens with the client-credentials grant, and never sign in.
+        </>
+      }
+      actions={
+        manage && (
+          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => open("new")}>
+            New service account
+          </Button>
+        )
+      }
+    >
+      <ErrorNote error={error} />
+      <Table
+        head={["Name", "Client ID", "Permissions", ""]}
+        loading={isLoading}
+        empty={
+          <EmptyState
+            icon={<Bot />}
+            title="No service accounts"
+            description="Create one to give a script or service its own credentials and permissions."
+          />
+        }
+      >
+        {(data ?? []).map((sa) => (
+          <tr key={sa.clientId} className="group">
+            <Td>
+              <p className="font-medium text-slate-900">{sa.name}</p>
+              {sa.description && <p className="text-xs text-slate-500">{sa.description}</p>}
+            </Td>
+            <Td>
+              <code className="font-mono text-xs text-slate-600">{sa.clientId}</code>
+            </Td>
+            <Td>
+              <div className="flex flex-wrap gap-1">
+                {sa.permissions.length ? (
+                  sa.permissions.map((p) => <Badge key={p}>{p}</Badge>)
+                ) : (
+                  <span className="text-xs text-slate-400">None</span>
+                )}
+              </div>
+            </Td>
+            <Td className="whitespace-nowrap text-right">
+              {manage && (
+                <>
+                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => open(sa)}>
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<KeyRound className="h-3.5 w-3.5" />}
+                    loading={rotate.isPending && rotate.variables?.clientId === sa.clientId}
+                    onClick={async () => {
+                      if (
+                        await confirm({
+                          title: `New secret for ${sa.name}?`,
+                          description:
+                            "The current secret stops working at once. Tokens already issued stay valid until they expire.",
+                          confirmLabel: "Rotate secret",
+                          danger: true,
+                        })
+                      )
+                        rotate.mutate(sa, { onSuccess: (creds) => setShown({ name: sa.name, creds }) });
+                    }}
+                  >
+                    Rotate secret
+                  </Button>
+                </>
+              )}
+              {canDelete && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-red-700"
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: `Delete ${sa.name}?`,
+                        description:
+                          "Its credentials stop working at once. Tokens already issued stay valid until they expire.",
+                        confirmLabel: "Delete service account",
+                        danger: true,
+                      })
+                    )
+                      remove.mutate(sa);
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </Table>
+
+      <FormDialog
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={editing === "new" ? "New service account" : `Edit ${editing ? editing.name : ""}`}
+        description={editing === "new" ? "Its secret is shown once, right after it is created." : undefined}
+        submitLabel={editing === "new" ? "Create service account" : "Save"}
+        submitting={create.isPending || update.isPending}
+        submitDisabled={!form.name.trim() || blocked.length > 0}
+        onSubmit={submit}
+      >
+        <Field label="Name">
+          <Input
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            placeholder="deploy-bot"
+            required
+            autoFocus
+          />
+        </Field>
+        <Field label="Description">
+          <Input
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            placeholder="What uses it"
+          />
+        </Field>
+        <Field label="Permissions" hint="Listed in the scope (and permissions) claim of its access tokens.">
+          <CheckList
+            options={options}
+            value={form.permissions}
+            onChange={(permissions) => setForm({ ...form, permissions })}
+          />
+        </Field>
+      </FormDialog>
+
+      <Dialog
+        open={shown !== null}
+        onClose={() => setShown(null)}
+        title={`Credentials for ${shown?.name ?? ""}`}
+        description="Copy the secret now: it is not shown again. Rotate it to get a new one."
+        footer={<Button onClick={() => setShown(null)}>Done</Button>}
+      >
+        {shown && <CredentialsView creds={shown.creds} />}
+      </Dialog>
+    </Card>
+  );
+}
+
+function CredentialsView({ creds }: { creds: ServiceAccountCredentials }) {
+  const curl = `curl -s ${creds.tokenUrl} \\
+  -H 'content-type: application/json' \\
+  -d '{"grant_type":"client_credentials","client_id":"${creds.clientId}","client_secret":"${creds.clientSecret}","audience":"${creds.audience}"}'`;
+  return (
+    <div className="space-y-4">
+      <dl className="grid gap-3 text-sm sm:grid-cols-[7rem_1fr] sm:items-center">
+        <dt className="text-slate-500">Client ID</dt>
+        <dd className="min-w-0">
+          <CopyValue value={creds.clientId} />
+        </dd>
+        <dt className="text-slate-500">Client secret</dt>
+        <dd className="min-w-0">
+          <CopyValue value={creds.clientSecret} />
+        </dd>
+        <dt className="text-slate-500">Token URL</dt>
+        <dd className="min-w-0">
+          <CopyValue value={creds.tokenUrl} />
+        </dd>
+        <dt className="text-slate-500">Audience</dt>
+        <dd className="min-w-0">
+          <CopyValue value={creds.audience} />
+        </dd>
+      </dl>
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-slate-500">Get a token</p>
+        <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">{curl}</pre>
+      </div>
+    </div>
+  );
+}

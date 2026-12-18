@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { auditLog, type Db } from "../db";
-import type { AppEnv } from "./context";
+import type { AppEnv, Caller } from "./context";
 
 export type AuditTarget = "user" | "group" | "role" | "application" | "system";
 export type Actor = { id: string; email: string | null };
@@ -21,6 +21,12 @@ export async function writeAudit(
     .values({ actorId: actor.id, actorEmail: actor.email, action, targetType, targetId, detail: detail ?? null });
 }
 
+/** The audit actor for an API caller. A service account is recorded by its client name. */
+export const actorOf = (caller: Caller): Actor => ({
+  id: caller.sub,
+  email: caller.service ? `${caller.service.name} (service account)` : caller.email,
+});
+
 export async function audit(
   c: Context<AppEnv>,
   action: string,
@@ -28,6 +34,5 @@ export async function audit(
   targetId: string,
   detail?: Record<string, unknown>,
 ) {
-  const caller = c.get("caller");
-  await writeAudit(c.get("db"), { id: caller.sub, email: caller.email }, action, targetType, targetId, detail);
+  await writeAudit(c.get("db"), actorOf(c.get("caller")), action, targetType, targetId, detail);
 }

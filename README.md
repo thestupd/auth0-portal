@@ -6,13 +6,14 @@ TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzl
 
 ## Model
 
-| Concept     | Lives in                                         | Notes                                                                             |
-| ----------- | ------------------------------------------------ | --------------------------------------------------------------------------------- |
-| Application | Auth0 API `api://{key}` (+ optional OIDC client) | Has permissions. Every app has `access`, which allows signing in.                 |
-| Permission  | Scope on the application's Auth0 API             | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
-| Role        | Auth0 role                                       | A named set of permissions from any applications.                                 |
-| Group       | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
-| User        | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
+| Concept         | Lives in                                         | Notes                                                                             |
+| --------------- | ------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Application     | Auth0 API `api://{key}` (+ optional OIDC client) | Has permissions. Every app has `access`, which allows signing in.                 |
+| Permission      | Scope on the application's Auth0 API             | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
+| Role            | Auth0 role                                       | A named set of permissions from any applications.                                 |
+| Group           | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
+| User            | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
+| Service account | Auth0 machine client + client grant              | Calls one application's API with the client-credentials grant. See below.         |
 
 After each change the portal **reconciles** affected users in Auth0:
 roles = direct ∪ group roles, `app_metadata.groups` = group names, `app_metadata.apps` = apps whose `access` they hold.
@@ -27,6 +28,27 @@ The portal owns all role assignments: roles granted elsewhere are removed when a
 Portal permissions (on `api://iam-portal`): `users:read|write`, `groups:read|write`, `roles:read|write|assign`,
 `applications:read|write`, `audit:read`. The **IAM Administrator** role holds all of them. Group owners manage their own
 group's members without any permission; granting roles needs `roles:assign`.
+
+## Service accounts
+
+For scripts, CI and services that call an application's API without a person. Each application page has a
+**Service accounts** card: create one, pick which of the application's permissions it gets, copy its secret (shown
+once), rotate the secret, or delete it.
+
+- In Auth0 a service account is a `non_interactive` client (client-credentials grant only) tagged
+  `client_metadata.service_account_for = <app key>`, with one client grant on `api://<key>` holding its permissions.
+  Auth0 is its only record: it is in no group, holds no role, and the login action and the nightly sync never touch it.
+- It gets a token from `https://$AUTH0_LOGIN_DOMAIN/oauth/token` with `grant_type=client_credentials` and
+  `audience=api://<key>`. Its permissions are in the token's `scope` claim (and `permissions`, as for people).
+- **The portal is an application too.** A service account of `iam-portal` calls `/api` with its portal permissions,
+  e.g. a CI job that adds people to groups. The audit log records it as `<name> (service account)`.
+- Creating, editing and rotating need `applications:write` **and** `roles:assign` (giving an account permissions is
+  like granting a role). A portal service account can only be given portal permissions its creator holds, and rotating
+  its secret needs them too. Deleting needs `applications:write`.
+- Deleting an application deletes its service accounts; deleting a permission removes it from every client grant.
+- The Management client needs `create|read|update|delete:clients`, `update:client_keys` and
+  `create|read|update|delete:client_grants`.
+- Auth0 plans limit machine-to-machine tokens per month: cache tokens until they expire rather than asking per call.
 
 ## Access lifecycle
 

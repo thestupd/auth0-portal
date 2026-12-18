@@ -181,6 +181,8 @@ export type Application = {
     logoutUrls: string[];
   } | null;
 };
+export type ServiceAccount = { clientId: string; name: string; description: string; permissions: string[] };
+export type ServiceAccountCredentials = { clientId: string; clientSecret: string; tokenUrl: string; audience: string };
 export type AuditEntry = {
   id: number;
   at: string;

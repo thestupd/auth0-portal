@@ -18,6 +18,8 @@ export type Client = {
   client_metadata?: Record<string, string>;
   logo_uri?: string;
 };
+/** Lets a machine client get access tokens for one API, with these scopes (client-credentials grant). */
+export type ClientGrant = { id: string; client_id: string; audience: string; scope: string[] };
 export type Role = { id: string; name: string; description?: string };
 export type RolePermission = { permission_name: string; resource_server_identifier: string; description?: string };
 export type User = {
@@ -149,6 +151,10 @@ export class Auth0 {
       "clients?fields=client_id,name,description,app_type,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
       "clients",
     );
+
+  /** Client grants for one API (audience). Uncached: they are only read on service-account pages. */
+  clientGrants = (audience: string) =>
+    this.all<ClientGrant>(`client-grants?audience=${encodeURIComponent(audience)}`, "client_grants");
 
   // --- roles ---
   roles = () => this.cachedAll<Role>("roles", "roles");

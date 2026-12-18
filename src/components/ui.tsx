@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Loader2, Search, ShieldOff, X } from "lucide-react";
+import { Check, ChevronRight, Copy, Loader2, Search, ShieldOff, X } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   createContext,
@@ -690,5 +690,27 @@ export function ActivityList({
         </tr>
       ))}
     </Table>
+  );
+}
+
+/** A value in a grey pill with a copy button (client ids, secrets). */
+export function CopyValue({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="inline-flex max-w-full items-center gap-2 rounded-lg bg-slate-100 py-1 pl-2.5 pr-1">
+      <code className="truncate font-mono text-xs">{value}</code>
+      <button
+        type="button"
+        title="Copy"
+        className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-900"
+        onClick={async () => {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+    </span>
   );
 }

@@ -21,6 +21,7 @@ async function callerEmail(c: Context<AppEnv>) {
 }
 
 export async function canClaimAdmin(c: Context<AppEnv>) {
+  if (c.get("caller").service) return false;
   const wanted = c.env.BOOTSTRAP_ADMIN_EMAIL.trim().toLowerCase();
   if (!wanted || (await callerEmail(c)) !== wanted) return false;
   const roleId = await adminRoleId(c);

@@ -143,3 +143,38 @@ export function planFrom(input: {
     losesApps: hadApps.filter((a) => !apps.includes(a)),
   };
 }
+
+/**
+ * Permissions an access token carries. User tokens list them in `permissions` (RBAC, token
+ * dialect access_token_authz). Client-credentials tokens (service accounts) carry the scopes of
+ * their client grant in `scope`, and may also list them in `permissions`; both are read.
+ */
+export function tokenPermissions(payload: Record<string, unknown>): string[] {
+  const out = new Set<string>();
+  if (Array.isArray(payload.permissions)) for (const p of payload.permissions) if (typeof p === "string") out.add(p);
+  if (payload.gty === "client-credentials" && typeof payload.scope === "string")
+    for (const s of payload.scope.split(" ")) if (s) out.add(s);
+  return [...out];
+}
+
+/** The service account's client id, when the token was issued to one (client-credentials grant). */
+export function serviceClientId(payload: Record<string, unknown>): string | null {
+  if (payload.gty !== "client-credentials") return null;
+  if (typeof payload.azp === "string" && payload.azp) return payload.azp;
+  return typeof payload.sub === "string" && payload.sub.endsWith("@clients") ? payload.sub.slice(0, -8) : null;
+}
+
+/**
+ * Portal permissions a caller may not give a service account of the portal itself: those the
+ * caller does not hold. Granting the portal's own permissions to a machine is never a way to
+ * gain more than you have. For other applications nothing is withheld here (the route already
+ * demands applications:write and roles:assign, which can grant any role anyway).
+ */
+export function withheldPortalPermissions(
+  appKey: string,
+  portalApp: string,
+  wanted: string[],
+  held: ReadonlySet<string>,
+): string[] {
+  return appKey === portalApp ? wanted.filter((p) => !held.has(p)) : [];
+}

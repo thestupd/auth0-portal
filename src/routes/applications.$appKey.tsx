@@ -1,12 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Check, Copy, Eye, Plus, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Eye, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ServiceAccounts } from "@/components/service-accounts";
 import {
   type Activity,
   ActivityList,
   Badge,
   Button,
   Card,
+  CopyValue,
   ErrorNote,
   Field,
   FormDialog,
@@ -282,6 +284,8 @@ function AppPage() {
         )
       )}
 
+      <ServiceAccounts app={app} />
+
       {app.client && can(P.usersRead) && <AppActivity path={path} />}
 
       <SaveBar
@@ -341,26 +345,5 @@ function AppActivity({ path }: { path: string }) {
       <ErrorNote error={error} />
       <ActivityList items={data} loading={isLoading} show="user" />
     </Card>
-  );
-}
-
-function CopyValue({ value }: { value: string }): ReactNode {
-  const [copied, setCopied] = useState(false);
-  return (
-    <span className="inline-flex max-w-full items-center gap-2 rounded-lg bg-slate-100 py-1 pl-2.5 pr-1">
-      <code className="truncate font-mono text-xs">{value}</code>
-      <button
-        type="button"
-        title="Copy"
-        className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-900"
-        onClick={async () => {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      </button>
-    </span>
   );
 }

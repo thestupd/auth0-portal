@@ -14,6 +14,7 @@ import { audit } from "../audit";
 import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
+import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
 import { bad, jsonBody, str, urlList } from "../validate";
 import { toActivity } from "./users";
 
@@ -186,9 +187,17 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
   const db = c.get("db");
   const affected = await usersOfRoles(db, await rolesGranting(auth0, rs.identifier));
   if (client) await auth0.call("DELETE", `clients/${client.client_id}`);
+  // Its service accounts go too: without the API they could do nothing, and a stray machine
+  // credential would come back to life if an application with the same key were made again.
+  const serviceAccounts = await serviceAccountIds(auth0, key);
+  for (const id of serviceAccounts) await auth0.call("DELETE", `clients/${encodeURIComponent(id)}`);
   await auth0.call("DELETE", `resource-servers/${rs.id}`);
   const failed = await reconcileUsers(db, auth0, affected);
-  await audit(c, "application.delete", "application", key, { reconciled: affected.length, failed });
+  await audit(c, "application.delete", "application", key, {
+    reconciled: affected.length,
+    failed,
+    serviceAccounts: serviceAccounts.length,
+  });
   return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
 });
 
@@ -236,9 +245,12 @@ route.delete("/:key/permissions/:value", requirePermission(P.applicationsWrite),
   const scopes = (rs.scopes ?? []).filter((s) => s.value !== value);
   if (scopes.length === (rs.scopes ?? []).length)
     throw new HTTPException(404, { message: `Permission ${value} not found` });
+  await dropGrantedPermission(auth0, rs.identifier, value);
   await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes });
   await audit(c, "permission.delete", "application", key, { value });
   return c.body(null, 204);
 });
+
+serviceAccountRoutes(route, findApp);
 
 export default route;
