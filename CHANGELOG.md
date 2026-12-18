@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.1.0 (2026-12-18)
+
+
+### Features
+
+* `CLAIM_NAMESPACE` setting for the claims prefix (required by bootstrap) ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* account linking: automatic at sign-in when exactly one other account has the same verified email, or by an administrator, moving groups and roles ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* applications, permissions and roles on Auth0 RBAC, with groups whose members get the group's roles; group owners manage their own members ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* audit log of every change, and recent sign-ins from Auth0 logs on user and application pages ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* branding from the environment: `APP_NAME`, `APP_LOGO_URL`, `LOGIN_LOGO_URL`, `TENANT_LOGO_URL`, `WORKER_NAME` ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* deploys from GitHub Actions on push to main, followed by bootstrap; all settings from environment variables ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* end dates on group memberships and direct roles, removed by an hourly job ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* first administrator claimed by `BOOTSTRAP_ADMIN_EMAIL` while nobody holds the role ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* invites by email for people who have not signed in yet, applied on their first sign-in ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* namespaced groups and roles claims, and each SSO app's own permissions in its ID token ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* nightly drift sync between the portal and Auth0, with a guard against mass removal ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* one-step offboarding: removes all access, blocks the account and revokes its sessions ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* per-application sign-in gate: the login action lets people into an app only if they hold its `access` permission ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* public About, Privacy and Terms pages, served when `ORG_NAME` is set ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* remote MCP endpoint (`/mcp`) so AI assistants can make changes as you, with your permissions and in the audit log ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* script to put your own Google OAuth client on the Auth0 Google connection ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* service accounts for every application ([#8](https://github.com/thestupd/iam-portal/issues/8)) ([075d819](https://github.com/thestupd/iam-portal/commit/075d81979ecc8be7013cacc1ef94ff0a7c3ba431))
+* shadcn-style Auth0 login page theme, applied by bootstrap ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+* sign-in on an Auth0 custom domain (`AUTH0_LOGIN_DOMAIN`) ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
+
+
+### Performance
+
+* fewer Auth0 Management API calls (60 s list cache, bulk reads in sync and reconcile) ([947d1b3](https://github.com/thestupd/iam-portal/commit/947d1b3bc7eefcb7d474fda49d539b30f87c7721))
