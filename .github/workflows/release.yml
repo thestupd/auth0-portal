@@ -10,6 +10,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write # labels on the release PR
+  actions: write # dispatch CI on the release PR
 
 concurrency:
   group: release
@@ -20,6 +21,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: googleapis/release-please-action@v5
+        id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # The release PR is made with GITHUB_TOKEN, which starts no workflows, so its required `check`
+      # would never run. A dispatched run is the exception: run CI on the release branch.
+      - name: Check the release PR
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for branch in $(gh pr list --label "autorelease: pending" --state open --json headRefName --jq '.[].headRefName'); do
+            gh workflow run ci.yml --ref "$branch"
+          done
