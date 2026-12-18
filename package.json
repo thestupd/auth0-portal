@@ -5,11 +5,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/thestupd/iam-portal.git"
+    "url": "git+https://github.com/thestupd/auth0-portal.git"
   },
-  "homepage": "https://github.com/thestupd/iam-portal#readme",
+  "homepage": "https://github.com/thestupd/auth0-portal#readme",
   "bugs": {
-    "url": "https://github.com/thestupd/iam-portal/issues"
+    "url": "https://github.com/thestupd/auth0-portal/issues"
   },
   "private": true,
   "type": "module",

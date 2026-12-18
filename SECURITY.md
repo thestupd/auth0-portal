@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report security problems privately through
-[GitHub private vulnerability reporting](https://github.com/thestupd/iam-portal/security/advisories/new),
+[GitHub private vulnerability reporting](https://github.com/thestupd/auth0-portal/security/advisories/new),
 not in a public issue or pull request.
 
 Include what is affected, how to reproduce it, and the impact you expect. We aim to acknowledge reports

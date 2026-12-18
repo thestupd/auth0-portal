@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   release-please:
+    # Releases are cut upstream only; private copies used for a deployment skip this.
+    if: github.repository == 'thestupd/auth0-portal'
     runs-on: ubuntu-latest
     steps:
       - uses: googleapis/release-please-action@v5

@@ -1,7 +1,10 @@
-# IAM Portal
+# IAM Portal (auth0-portal)
 
 Self-hosted access management for applications that sign in through **Auth0**: users, groups, roles,
 permissions and service accounts, on Cloudflare Workers.
+
+> An independent open-source project, not affiliated with or endorsed by Okta or Auth0. Auth0 is a
+> trademark of Okta, Inc.
 
 - **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; roles bundle
   permissions from any application.
@@ -265,6 +268,21 @@ Versions follow [Semantic Versioning](https://semver.org) and are cut by
 3. Merging the release PR tags `vX.Y.Z` and publishes a GitHub release with the changelog.
 
 Releasing does not deploy: a deployment follows `main` (above). To run a fixed version, deploy from its tag.
+Releases are cut only in the upstream repository (`thestupd/auth0-portal`); in a copy used for a deployment the
+release workflow does nothing.
+
+### Running your own deployment
+
+Keep a private copy for your deployment (its repo variables, secrets and Actions logs stay private), and take
+upstream releases into it:
+
+```sh
+git remote add upstream https://github.com/thestupd/auth0-portal.git
+git fetch upstream --tags
+git switch -c upgrade-v0.2.0 && git merge v0.2.0     # then open a PR; merging it deploys
+```
+
+Read the release notes' upgrade notes before merging: new settings, Auth0 scopes or migrations.
 Before 1.0.0, minor versions may contain breaking changes; the changelog calls them out.
 
 ## Contributing
