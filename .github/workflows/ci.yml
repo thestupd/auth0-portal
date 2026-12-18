@@ -17,10 +17,26 @@ env:
   PORTAL_HOST: ${{ vars.PORTAL_HOST }}
   AUTH0_MCP_CLIENT_ID: ${{ vars.AUTH0_MCP_CLIENT_ID }}
   OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID }}
+  CLAIM_NAMESPACE: ${{ vars.CLAIM_NAMESPACE }}
+  WORKER_NAME: ${{ vars.WORKER_NAME }}
+  APP_NAME: ${{ vars.APP_NAME }}
+  APP_LOGO_URL: ${{ vars.APP_LOGO_URL }}
+  LOGIN_LOGO_URL: ${{ vars.LOGIN_LOGO_URL }}
+  TENANT_LOGO_URL: ${{ vars.TENANT_LOGO_URL }}
+  ORG_NAME: ${{ vars.ORG_NAME }}
+  SSO_NAME: ${{ vars.SSO_NAME }}
+  SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
+  LEGAL_UPDATED: ${{ vars.LEGAL_UPDATED }}
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    # The build needs these to exist; placeholders let forks and PRs without the variables build.
+    env:
+      AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN || 'example.us.auth0.com' }}
+      AUTH0_SPA_CLIENT_ID: ${{ vars.AUTH0_SPA_CLIENT_ID || 'placeholder' }}
+      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID || '00000000-0000-0000-0000-000000000000' }}
+      OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID || '00000000000000000000000000000000' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -34,10 +50,11 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test
 
-  # Every push to main that passes the checks is deployed to Cloudflare.
+  # Every push to main that passes the checks is deployed to Cloudflare. Repositories without
+  # the PORTAL_HOST variable (forks, or the public repo without a deployment) skip this job.
   deploy:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PORTAL_HOST != ''
     runs-on: ubuntu-latest
     environment:
       name: production

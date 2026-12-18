@@ -1,21 +1,12 @@
 import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ClientOnly, createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
-import {
-  AppWindow,
-  KeyRound,
-  LayoutGrid,
-  Loader2,
-  LogOut,
-  ScrollText,
-  ShieldCheck,
-  Users,
-  UsersRound,
-} from "lucide-react";
+import { AppWindow, KeyRound, LayoutGrid, Loader2, LogOut, ScrollText, Users, UsersRound } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
 import { useMe } from "@/lib/me";
+import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
 import appCss from "../styles.css?url";
 
@@ -24,9 +15,12 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "IAM Portal" },
+      { title: BRANDING.appName },
     ],
-    links: [{ rel: "stylesheet", href: appCss }],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "icon", href: BRANDING.logoUrl },
+    ],
   }),
   shellComponent: ({ children }: { children: ReactNode }) => (
     <html lang="en">
@@ -84,13 +78,16 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
+/** The configured logo (APP_LOGO_URL); decorative, the app name is always next to it or in the title. */
+const Logo = ({ className }: { className: string }) => (
+  <img src={BRANDING.logoUrl} alt="" className={cx("shrink-0 rounded-lg object-contain", className)} />
+);
+
 /** Full-screen status used while signing in or when sign-in fails. */
 function Splash({ message, error, action }: { message: string; error?: boolean; action?: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white">
-        <ShieldCheck className="h-6 w-6" />
-      </div>
+      <Logo className="h-11 w-11" />
       <p className={cx("flex items-center gap-2 text-sm", error ? "max-w-md text-red-700" : "text-slate-500")}>
         {!error && <Loader2 className="h-4 w-4 animate-spin" />}
         {message}
@@ -177,10 +174,8 @@ function Sidebar() {
       {/* Desktop */}
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex items-center gap-2 px-5 py-5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <span className="font-semibold text-slate-900">IAM Portal</span>
+          <Logo className="h-7 w-7" />
+          <span className="font-semibold text-slate-900">{BRANDING.appName}</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">{items.map((n) => link(n))}</nav>
         {me && (
@@ -206,7 +201,7 @@ function Sidebar() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white lg:hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <span className="flex items-center gap-2 font-semibold text-slate-900">
-            <ShieldCheck className="h-5 w-5" /> IAM Portal
+            <Logo className="h-5 w-5" /> {BRANDING.appName}
           </span>
           <button
             type="button"

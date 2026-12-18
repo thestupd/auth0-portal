@@ -13,7 +13,8 @@ const PORTAL_HOST = env("PORTAL_HOST", "");
 
 export default defineConfig({
   worker: {
-    name: "iam-portal",
+    // Change only before the first deploy: a new name deploys a second Worker.
+    name: env("WORKER_NAME", "iam-portal"),
     compatibilityDate: "2026-12-08",
     // global_fetch_strictly_public: MCP client metadata documents are fetched from the internet only.
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],

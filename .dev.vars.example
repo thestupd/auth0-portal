@@ -1,3 +1,4 @@
-# Copy to .dev.vars for `npm run dev`. Values from auth0-permissions/management-credentials.json
+# Copy to .dev.vars for `npm run dev` and `npm run bootstrap`: the Auth0 Management API (Machine to Machine)
+# application's credentials. README "Auth0 Management client" lists the scopes it needs.
 AUTH0_MGMT_CLIENT_ID=
 AUTH0_MGMT_CLIENT_SECRET=

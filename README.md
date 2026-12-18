@@ -1,8 +1,17 @@
 # IAM Portal
 
-Manage **users, groups, roles and permissions** for applications that sign in through Auth0.
+Self-hosted access management for applications that sign in through **Auth0**: users, groups, roles,
+permissions and service accounts, on Cloudflare Workers.
 
-TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzle, Biome.
+- **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; roles bundle
+  permissions from any application.
+- **Per-application sign-in gate.** A login action lets people into an app only if they hold its `access` permission.
+- **Access lifecycle**: invites by email, end dates on memberships and roles, offboarding, a nightly drift sync.
+- **Service accounts**: machine clients with chosen permissions on any application's API, including the portal's own.
+- **Audit log** of every change, and an **MCP endpoint** so AI assistants can make changes as you.
+- **Your branding**: name, logo, login page, and optional public About, Privacy and Terms pages, all set through the environment.
+
+TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzle, Biome. MIT licensed.
 
 ## Model
 
@@ -20,7 +29,8 @@ roles = direct ∪ group roles, `app_metadata.groups` = group names, `app_metada
 The `rbac-claims` login action (`auth0/actions/rbac-claims.js`) then:
 
 - blocks sign-in to a client with `client_metadata.app_identifier` unless that app is in `apps`
-- adds `groups` (and `roles` in the ID token) and `email` (access token) claims
+- adds `<CLAIM_NAMESPACE>groups` (and `<CLAIM_NAMESPACE>roles` in the ID token) and `email` (access token) claims.
+  Auth0 restricts the plain names `groups`, `roles` and `permissions`, so the claims carry a prefix you choose.
 
 Sign-in never calls the portal, so a portal outage does not block anyone from signing in.
 The portal owns all role assignments: roles granted elsewhere are removed when a user is reconciled.
@@ -82,6 +92,8 @@ src/server.ts            /api/* -> Hono, rest -> TanStack Start
 src/api/                 Hono API: auth (JWT), Auth0 Management client, reconcile, routes
 src/db/schema.ts         Drizzle schema -> drizzle/ migrations
 src/routes/              Pages (TanStack Router file routes)
+src/shared/branding.ts   Name, logo and organization settings (from the environment, at build time)
+src/legal/pages.ts       Public About, Privacy and Terms pages
 auth0/actions/           Login action, deployed by bootstrap
 scripts/bootstrap.mjs    Auth0 setup (idempotent)
 ```
@@ -91,27 +103,59 @@ scripts/bootstrap.mjs    Auth0 setup (idempotent)
 Nothing deployment-specific is in the code. Settings come from environment variables: a git-ignored
 `.env` locally (copy `.env.example`, which explains each one), GitHub repo variables in CI.
 
-| Variable                    | Required  | Notes                                                                  |
-| --------------------------- | --------- | ---------------------------------------------------------------------- |
-| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain; Management API                                    |
-| `AUTH0_LOGIN_DOMAIN`        | no        | Auth0 custom domain for sign-in and token issuer; default AUTH0_DOMAIN |
-| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                               |
-| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                              |
-| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address           |
-| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`  |
-| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                             |
-| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                |
-| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off  |
-| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)       |
+| Variable                    | Required  | Notes                                                                             |
+| --------------------------- | --------- | --------------------------------------------------------------------------------- |
+| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain; Management API                                               |
+| `AUTH0_LOGIN_DOMAIN`        | no        | Auth0 custom domain for sign-in and token issuer; default AUTH0_DOMAIN            |
+| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                                          |
+| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                                         |
+| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address                      |
+| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`             |
+| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                                        |
+| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                           |
+| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off             |
+| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)                  |
+| `CLAIM_NAMESPACE`           | yes       | prefix of the groups/roles/permissions claims, e.g. `https://example.com/`        |
+| `WORKER_NAME`               | no        | Cloudflare Worker name; default `iam-portal`                                      |
+| `APP_NAME`                  | no        | name in the app, tab title, MCP consent page, Auth0 clients; default `IAM Portal` |
+| `APP_LOGO_URL`              | no        | logo and favicon; default `/logo.svg`                                             |
+| `LOGIN_LOGO_URL`            | no        | Auth0 login page logo; default `https://$PORTAL_HOST/logo.svg`                    |
+| `TENANT_LOGO_URL`           | no        | Auth0 tenant branding logo; default `LOGIN_LOGO_URL`                              |
+| `ORG_NAME`                  | no        | turns on the public pages (below); who runs the deployment                        |
+| `SSO_NAME`                  | no        | sign-in service name on the public pages; default `$ORG_NAME SSO`                 |
+| `SUPPORT_EMAIL`             | no        | contact on the public pages                                                       |
+| `LEGAL_UPDATED`             | no        | "Last updated" date on Privacy and Terms                                          |
+
+Branding is baked in at build time (`src/shared/branding.ts`, injected by `vite.config.ts`), and bootstrap
+applies the Auth0 side (client names, login page logo, the action's claim prefix): change a value, then build,
+deploy and run bootstrap. Renaming `APP_NAME` renames the Auth0 clients in place; the "IAM Administrator" role keeps
+its name. Changing `CLAIM_NAMESPACE` changes the claim names every app reads, so update those apps at the same time.
 
 Secrets are separate: `AUTH0_MGMT_CLIENT_ID` / `AUTH0_MGMT_CLIENT_SECRET` in `.dev.vars` locally and as
 Worker secrets in production.
+
+### Auth0 Management client
+
+The portal and `npm run bootstrap` call the Auth0 Management API with a Machine to Machine application you
+create once (Applications > Create > Machine to Machine, authorized for the Auth0 Management API). Grant it:
+
+- **Portal (Worker):** `read:users update:users read:users_app_metadata update:users_app_metadata`,
+  `read:roles create:roles update:roles delete:roles read:role_members create:role_members delete:role_members`,
+  `read:resource_servers create:resource_servers update:resource_servers delete:resource_servers`,
+  `read:clients create:clients update:clients delete:clients read:client_keys update:client_keys`,
+  `read:client_grants create:client_grants update:client_grants delete:client_grants`,
+  `read:connections update:connections read:logs read:logs_users delete:sessions delete:refresh_tokens`
+- **Bootstrap, in addition:** `read:actions create:actions update:actions read:triggers update:triggers`,
+  `read:branding update:branding`
+
+Put its id and secret in `.dev.vars` (`.dev.vars.example`) for local use and bootstrap, as Worker secrets in
+production, and as GitHub secrets for the CI bootstrap step.
 
 ## Local development
 
 ```sh
 npm install
-cp .env.example .env                    # set AUTH0_DOMAIN and D1_DATABASE_ID
+cp .env.example .env                    # set AUTH0_DOMAIN, D1_DATABASE_ID, OAUTH_KV_ID, CLAIM_NAMESPACE
 cp .dev.vars.example .dev.vars          # Management M2M credentials
 npm run bootstrap -- --admin you@example.com   # Auth0 API, admin role, SPA client, login action
 npm run db:migrate:local
@@ -129,7 +173,7 @@ One person keeps one account even with several sign-in methods (Google, password
   and exactly one other account has the same verified email, they are linked. The older account stays;
   the other becomes one of its sign-in methods, and the sign-in continues as the older account. Runs once
   per account (`app_metadata.link_checked`); never on unverified emails; a blocked older account denies the
-  sign-in; a failure never blocks a sign-in. The action uses its own client, "IAM Portal login action"
+  sign-in; a failure never blocks a sign-in. The action uses its own client, "<APP_NAME> login action"
   (read/update users, read roles), created by `npm run bootstrap`.
 - **By an administrator** (user page, "Account and sign-in methods"): lists other accounts with the same
   email and links one in, moving its groups and direct roles (longer end date wins). Linked methods can
@@ -142,11 +186,18 @@ Adding a member by email only matches accounts with a verified email; otherwise 
 ## Login page look
 
 The Auth0 login page uses a theme in `auth0/branding/theme.json` that follows shadcn/ui's zinc palette:
-Geist font, 6px controls, a 12px bordered card with no heavy shadow, and the stupd "s." logo (R2: files.stupd.dev/branding/sso-logo.svg).
-`npm run bootstrap` applies it. The font (`public/fonts/geist.woff2`, OFL) is
-served by the portal with CORS (`public/_headers`), so it appears once `PORTAL_HOST` is set and deployed.
-The login logo is served from R2 (`stupd-files` bucket, `branding/sso-logo.svg`; `sso-logo.png` for tenant branding).
-Rebuilding the screens with real shadcn components needs Auth0's Advanced Customizations (paid plan).
+Geist font, 6px controls, a 12px bordered card with no heavy shadow. `npm run bootstrap` applies it, with
+`LOGIN_LOGO_URL` as the logo (default: the portal's `/logo.svg`). The font (`public/fonts/geist.woff2`, OFL) and the
+logo are served by the portal with CORS (`public/_headers`), so they appear once `PORTAL_HOST` is set and deployed.
+Edit `theme.json` for other colors. Rebuilding the screens with real shadcn components needs Auth0's Advanced Customizations (paid plan).
+
+## Public pages
+
+With `ORG_NAME` set, the Worker serves `/about`, `/privacy` and `/terms` without sign-in, filled in from the
+branding settings (`src/legal/pages.ts`, styled by `public/legal.css`). Identity providers such as Google ask for
+these links on their OAuth consent screen. The text describes how this software handles data (Auth0 for sign-in,
+Cloudflare for hosting); it is a starting point, not legal advice. Have it reviewed, and edit `src/legal/pages.ts`
+if your deployment differs (other providers, regions or retention).
 
 ## Remote MCP (quick changes from Claude)
 
@@ -159,7 +210,7 @@ log under your name.
 - Sign-in: the Worker is the OAuth server MCP clients see (discovery, dynamic registration, client
   metadata documents; `@cloudflare/workers-oauth-provider`, state in the `OAUTH_KV` namespace). It
   shows a consent page naming the client and where access goes, then sends you to Auth0 with the
-  "IAM Portal MCP" client. MCP tokens last an hour and refresh for 30 days.
+  "<APP_NAME> MCP" client. MCP tokens last an hour and refresh for 30 days.
 - Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
   `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
   `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `list_roles`,
@@ -170,8 +221,8 @@ log under your name.
 
 ## Deploy
 
-`npm run deploy` refuses to run unless `AUTH0_DOMAIN`, `AUTH0_SPA_CLIENT_ID`, `D1_DATABASE_ID` and
-`PORTAL_HOST` are set (deploying without `PORTAL_HOST` would detach the custom domain).
+`npm run deploy` refuses to run unless `AUTH0_DOMAIN`, `AUTH0_SPA_CLIENT_ID`, `CLAIM_NAMESPACE`,
+`D1_DATABASE_ID`, `OAUTH_KV_ID` and `PORTAL_HOST` are set (deploying without `PORTAL_HOST` would detach the custom domain).
 
 ```sh
 npx cf login
@@ -183,12 +234,14 @@ npm run deploy                           # first time: npm run build && npx cf d
 
 ### CI/CD
 
-`.github/workflows/ci.yml` checks every push and PR (Biome, build, tsc, tests). On `main`, a passing
+`.github/workflows/ci.yml` checks every push and PR (Biome, build, tsc, tests); without deployment variables
+(forks) the build uses placeholders. On `main`, in a repository with the `PORTAL_HOST` variable, a passing
 build applies D1 migrations, deploys, smoke-tests `https://$PORTAL_HOST/api/config`, then runs
-`npm run bootstrap` so Auth0 changes in the repo (login action, theme, clients) go live on merge.
+`npm run bootstrap` so Auth0 changes in the repo (login action, theme, clients) go live on merge. Without
+`PORTAL_HOST` the deploy job is skipped.
 
-`main` is protected (ruleset "Protect main"): changes go through a pull request, the `check` job
-must pass, PRs are squash-merged, and force-pushes and deletion are blocked. Merging deploys.
+For a deployment repo, protect `main`: changes through a pull request, the `check` job required,
+squash merges, no force-pushes or deletion. Merging then deploys.
 
 ```sh
 git switch -c my-change && git commit -am "..." && git push -u origin my-change
@@ -200,6 +253,25 @@ on the portal's zone); variables `CLOUDFLARE_ACCOUNT_ID` plus the settings in th
 credentials are also GitHub secrets (`AUTH0_MGMT_CLIENT_ID`, `AUTH0_MGMT_CLIENT_SECRET`), used only by the
 bootstrap step; the Worker keeps its own copy, which deploys leave untouched. Rotate both together.
 
+## Releases
+
+Versions follow [Semantic Versioning](https://semver.org) and are cut by
+[release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`):
+
+1. Merge pull requests titled as [Conventional Commits](https://www.conventionalcommits.org): `feat: ...`
+   (minor), `fix: ...` (patch), `feat!: ...` or a `BREAKING CHANGE:` footer (major). Other types (`docs`,
+   `chore`, `refactor`, `test`, `ci`) are not released on their own.
+2. release-please keeps a release PR open that bumps `package.json` and `CHANGELOG.md`.
+3. Merging the release PR tags `vX.Y.Z` and publishes a GitHub release with the changelog.
+
+Releasing does not deploy: a deployment follows `main` (above). To run a fixed version, deploy from its tag.
+Before 1.0.0, minor versions may contain breaking changes; the changelog calls them out.
+
+## Contributing
+
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems
+privately as described in [SECURITY.md](SECURITY.md).
+
 ## Tests
 
 `npm test` runs the unit tests (Vitest, plain Node, `vitest.config.ts`). `npm run check` runs Biome,
@@ -208,3 +280,7 @@ TypeScript and the tests; CI runs the same on every push (`.github/workflows/ci.
 ## Scripts
 
 `npm run check` (Biome fix + types) · `lint` · `format` · `typecheck` · `db:generate` (after editing the schema)
+
+## License
+
+[MIT](LICENSE)

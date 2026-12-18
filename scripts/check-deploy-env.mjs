@@ -4,7 +4,14 @@
 import { existsSync } from "node:fs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
-const required = ["AUTH0_DOMAIN", "AUTH0_SPA_CLIENT_ID", "D1_DATABASE_ID", "OAUTH_KV_ID", "PORTAL_HOST"];
+const required = [
+  "AUTH0_DOMAIN",
+  "AUTH0_SPA_CLIENT_ID",
+  "CLAIM_NAMESPACE",
+  "D1_DATABASE_ID",
+  "OAUTH_KV_ID",
+  "PORTAL_HOST",
+];
 const missing = required.filter((name) => !process.env[name]?.trim());
 if (missing.length) {
   console.error(`Not set: ${missing.join(", ")}. Add them to .env (see .env.example) or the shell.`);

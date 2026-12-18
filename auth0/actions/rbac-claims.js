@@ -9,30 +9,31 @@
  *    roles to the primary on its nightly sync.
  *
  * 2. Access. Reads what the IAM portal wrote to app_metadata:
- *      groups  string[]  group names            -> `https://stupd.dev/groups` claim (ID + access token)
+ *      groups  string[]  group names            -> `<CLAIM_NAMESPACE>groups` claim (ID + access token)
  *      apps    string[]  app keys the user holds the `access` permission for
  *    Signing in to a client that carries client_metadata.app_identifier is only allowed when that
  *    key is in `apps`. Clients without it (the portal itself, Management, Default App) are not gated.
  *
  * Per-API permissions are added to access tokens by Auth0 (RBAC enabled on each API).
  *
- * Claim names are namespaced (CLAIM_NS) because Auth0 reserves `groups`, `roles` and `permissions`
- * and silently leaves them out of tokens when an Action sets them.
+ * Claim names are namespaced (secret CLAIM_NAMESPACE, e.g. `https://example.com/`) because Auth0
+ * restricts `groups`, `roles` and `permissions` and leaves them out of tokens when an Action sets them.
  *
  * 3. Permissions for SSO apps. Clients with an app_identifier also get a
- *    `https://stupd.dev/permissions` claim in the ID token: only the permissions the user holds
+ *    `<CLAIM_NAMESPACE>permissions` claim in the ID token: only the permissions the user holds
  *    on that app's own API (api://<app_identifier>), without any prefix, e.g. ArgoCD gets
  *    ["access", "system:administrator"]. Same shape as the old access-portal `permissions` claim.
  *    Apps that only read the ID token (ArgoCD, Cloudflare Access) match on it. Needs the
  *    Management API secrets below; without them the claim is left out.
  *
- * Secrets (set by bootstrap): DOMAIN, MGMT_CLIENT_ID, MGMT_CLIENT_SECRET for the
- * "IAM Portal login action" client (read:users, update:users, read:roles). Without them,
- * linking is skipped and only step 2 runs.
+ * Secrets (set by bootstrap): CLAIM_NAMESPACE and APP_NAME (from the portal's settings); DOMAIN,
+ * MGMT_CLIENT_ID, MGMT_CLIENT_SECRET for the "<APP_NAME> login action" client (read:users,
+ * update:users, read:roles). Without the last three, linking is skipped and only step 2 runs.
  */
-const CLAIM_NS = "https://stupd.dev/";
 
 exports.onExecutePostLogin = async (event, api) => {
+  const CLAIM_NS = event.secrets.CLAIM_NAMESPACE;
+  const appName = event.secrets.APP_NAME || "the IAM portal";
   let user = event.user;
   let roles = event.authorization?.roles || [];
 
@@ -59,15 +60,19 @@ exports.onExecutePostLogin = async (event, api) => {
 
   if (appId && !apps.includes(appId)) {
     api.access.deny(
-      `You do not have access to ${event.client.name}. Ask a group owner for access. If you were just invited, open the IAM portal once, then try again.`,
+      `You do not have access to ${event.client.name}. Ask a group owner for access. If you were just invited, open ${appName} once, then try again.`,
     );
     return;
   }
 
+  if (user.email) api.accessToken.setCustomClaim("email", user.email);
+  if (!CLAIM_NS) {
+    console.log("CLAIM_NAMESPACE secret is not set: no groups, roles or permissions claims (run bootstrap)");
+    return;
+  }
   api.idToken.setCustomClaim(`${CLAIM_NS}groups`, groups);
   api.idToken.setCustomClaim(`${CLAIM_NS}roles`, roles);
   api.accessToken.setCustomClaim(`${CLAIM_NS}groups`, groups);
-  if (user.email) api.accessToken.setCustomClaim("email", user.email);
 
   if (appId) {
     try {

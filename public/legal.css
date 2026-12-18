@@ -1,4 +1,4 @@
-/* Shared style for the public About, Privacy and Terms pages. */
+/* Shared style for the public About, Privacy and Terms pages (src/legal/pages.ts). */
 @font-face {
   font-family: Geist;
   src: url(/fonts/geist.woff2) format("woff2");

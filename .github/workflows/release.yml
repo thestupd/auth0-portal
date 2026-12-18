@@ -1,0 +1,25 @@
+name: Release
+# release-please reads Conventional Commit titles on main, keeps a release PR open (version bump in
+# package.json and CHANGELOG.md), and when that PR is merged tags vX.Y.Z and publishes a GitHub release.
+# Config: release-please-config.json and .release-please-manifest.json. Releasing does not deploy.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write # labels on the release PR
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

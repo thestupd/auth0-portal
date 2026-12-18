@@ -11,15 +11,16 @@
 //   3. the portal's SPA sign-in client (localhost:3000 + --url), Google enabled;
 //      its id is written to .env (AUTH0_SPA_CLIENT_ID)
 //   4. the `rbac-claims` post-login action (auth0/actions/rbac-claims.js), deployed and bound, with
-//      its own client ("IAM Portal login action": read/update users, read roles) for account linking
+//      its own client ("<APP_NAME> login action": read/update users, read roles) for account linking
 //   5. the Universal Login theme (auth0/branding/theme.json: shadcn zinc look, Geist, the portal
-//      logo) and tenant branding colors; font and logo are served from https://$PORTAL_HOST
+//      logo) and tenant branding colors; the font is served from https://$PORTAL_HOST, the logo is
+//      LOGIN_LOGO_URL (default: the portal's /logo.svg)
 //   5b. .dev.vars with the Management credentials, if missing
 //   6. with --admin: writes BOOTSTRAP_ADMIN_EMAIL to .env, so that person can claim the admin
 //      role once from the portal's home page (only while no administrator exists)
 //
 // Management credentials: AUTH0_MGMT_CLIENT_ID / AUTH0_MGMT_CLIENT_SECRET, else .dev.vars,
-// else ../auth0-permissions/management-credentials.json.
+// else ../auth0-permissions/management-credentials.json (a sibling checkout holding them, if you keep one).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -50,6 +51,17 @@ if (!DOMAIN) {
   process.exit(1);
 }
 const AUDIENCE = process.env.AUTH0_AUDIENCE?.trim() || "api://iam-portal";
+// Branding (see .env.example). The admin role keeps its name: the portal finds it by name.
+const APP_NAME = process.env.APP_NAME?.trim() || "IAM Portal";
+// Prefix of the groups/roles/permissions claims the login action adds. Apps that read those claims
+// are configured with it, so it is never guessed: changing it breaks them until they are updated.
+const CLAIM_NAMESPACE = process.env.CLAIM_NAMESPACE?.trim();
+if (!CLAIM_NAMESPACE || !/^\S+\/$/.test(CLAIM_NAMESPACE) || /auth0\.com|webtask\.(io|run)/.test(CLAIM_NAMESPACE)) {
+  console.error(
+    "CLAIM_NAMESPACE is not set or invalid: a prefix ending in /, e.g. https://example.com/, not on an Auth0 domain. Add it to .env (see .env.example).",
+  );
+  process.exit(1);
+}
 const ADMIN_ROLE = "IAM Administrator";
 const PORTAL_PERMISSIONS = [
   ["users:read", "View users and their access"],
@@ -119,13 +131,13 @@ const log = (m) => console.log(`  ${m}`);
 // 1. portal API
 console.log("1. Portal API");
 const scopes = [
-  { value: "access", description: "Sign in to IAM Portal" },
+  { value: "access", description: `Sign in to ${APP_NAME}` },
   ...PORTAL_PERMISSIONS.map(([value, description]) => ({ value, description })),
 ];
 let rs = (await all("resource-servers", "resource_servers")).find((s) => s.identifier === AUDIENCE);
 if (!rs) {
   rs = await api("POST", "resource-servers", {
-    name: "IAM Portal",
+    name: APP_NAME,
     identifier: AUDIENCE,
     signing_alg: "RS256",
     enforce_policies: true,
@@ -168,7 +180,7 @@ const origins = ["http://localhost:3000", "http://iam.localhost:3000", ...(URL_A
 const clients = await all("clients?fields=client_id,name,client_metadata,callbacks&include_fields=true", "clients");
 let spa = clients.find((c) => c.client_metadata?.iam_portal === "spa");
 const spaBody = {
-  name: "IAM Portal",
+  name: APP_NAME,
   app_type: "spa",
   callbacks: [...new Set([...(spa?.callbacks ?? []), ...origins])],
   allowed_logout_urls: [...new Set([...(spa?.callbacks ?? []), ...origins])],
@@ -195,10 +207,19 @@ if (!spa) {
   await api("PATCH", `clients/${spa.client_id}`, spaBody);
   log(`ok client ${spa.client_id} (origins: ${spaBody.callbacks.join(", ")})`);
 }
-const google = (await all("connections?fields=id,name&include_fields=true", "connections")).find(
-  (c) => c.name === "google-oauth2",
+// Sign-in connections for the portal's own clients: AUTH0_DEFAULT_CONNECTIONS, as for apps made in the portal.
+const connectionNames = (process.env.AUTH0_DEFAULT_CONNECTIONS?.trim() || "google-oauth2")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const signInConnections = (await all("connections?fields=id,name&include_fields=true", "connections")).filter((c) =>
+  connectionNames.includes(c.name),
 );
-if (google) await api("PATCH", `connections/${google.id}/clients`, [{ client_id: spa.client_id, status: true }]);
+const enableConnections = async (clientId) => {
+  for (const c of signInConnections)
+    await api("PATCH", `connections/${c.id}/clients`, [{ client_id: clientId, status: true }]);
+};
+await enableConnections(spa.client_id);
 setEnv("AUTH0_SPA_CLIENT_ID", spa.client_id);
 if (ADMIN) setEnv("BOOTSTRAP_ADMIN_EMAIL", ADMIN.toLowerCase());
 writeFileSync(envPath, envText.trimStart(), { mode: 0o600 });
@@ -211,7 +232,7 @@ console.log("3b. MCP sign-in client");
 let mcp = clients.find((c) => c.client_metadata?.iam_portal === "mcp");
 const mcpCallbacks = origins.map((o) => `${o}/oauth/callback`);
 const mcpBody = {
-  name: "IAM Portal MCP",
+  name: `${APP_NAME} MCP`,
   description: "Remote MCP endpoint (/mcp): MCP clients act as you through the portal API.",
   app_type: "native",
   callbacks: mcpCallbacks,
@@ -230,7 +251,7 @@ if (!mcp) {
   await api("PATCH", `clients/${mcp.client_id}`, mcpBody);
   log(`ok client ${mcp.client_id} (callbacks: ${mcpCallbacks.join(", ")})`);
 }
-if (google) await api("PATCH", `connections/${google.id}/clients`, [{ client_id: mcp.client_id, status: true }]);
+await enableConnections(mcp.client_id);
 if (!process.env.CI) {
   setEnv("AUTH0_MCP_CLIENT_ID", mcp.client_id);
   writeFileSync(envPath, envText.trimStart(), { mode: 0o600 });
@@ -247,7 +268,7 @@ let actionClient = (await all("clients?fields=client_id,name,client_metadata&inc
 );
 if (!actionClient) {
   actionClient = await api("POST", "clients", {
-    name: "IAM Portal login action",
+    name: `${APP_NAME} login action`,
     description: "Used by the rbac-claims login action to link accounts that share a verified email.",
     app_type: "non_interactive",
     grant_types: ["client_credentials"],
@@ -271,6 +292,8 @@ const { client_secret: actionSecret } = await api(
   `clients/${actionClient.client_id}?fields=client_secret&include_fields=true`,
 );
 const secrets = [
+  { name: "CLAIM_NAMESPACE", value: CLAIM_NAMESPACE },
+  { name: "APP_NAME", value: APP_NAME },
   { name: "DOMAIN", value: DOMAIN },
   { name: "MGMT_CLIENT_ID", value: actionClient.client_id },
   { name: "MGMT_CLIENT_SECRET", value: actionSecret },
@@ -308,12 +331,14 @@ log("deployed and bound");
 console.log("5. Login page theme");
 {
   // The font is served by the deployed portal; without PORTAL_HOST the theme goes on without it.
-  // The logo lives in R2 at files.stupd.dev (absolute URL), unless theme.json points it at {{PORTAL_URL}}.
-  const fill = (v) => (typeof v === "string" ? v.replaceAll("{{PORTAL_URL}}", URL_ARG ?? "") : v);
+  // The logo is LOGIN_LOGO_URL, else the portal's own /logo.svg (also needs PORTAL_HOST).
+  const fill = (v) =>
+    typeof v === "string" ? v.replaceAll("{{PORTAL_URL}}", URL_ARG ?? "").replaceAll("{{APP_NAME}}", APP_NAME) : v;
   const theme = JSON.parse(readFileSync(join(root, "auth0/branding/theme.json"), "utf8"));
+  theme.displayName = fill(theme.displayName);
   theme.fonts.font_url = URL_ARG ? fill(theme.fonts.font_url) : "";
-  if (theme.widget.logo_url.includes("{{PORTAL_URL}}"))
-    theme.widget.logo_url = URL_ARG ? fill(theme.widget.logo_url) : "";
+  const loginLogo = process.env.LOGIN_LOGO_URL?.trim() || (URL_ARG ? `${URL_ARG}/logo.svg` : "");
+  theme.widget.logo_url = loginLogo;
   let current = null;
   try {
     current = await api("GET", "branding/themes/default");
@@ -323,12 +348,14 @@ console.log("5. Login page theme");
   if (current) await api("PATCH", `branding/themes/${current.themeId}`, theme);
   else current = await api("POST", "branding/themes", theme);
   // The tenant-wide branding colors are used outside the theme (page background, accents).
+  // Tenant branding (used outside the theme, e.g. emails): TENANT_LOGO_URL, else the login logo.
+  const tenantLogo = process.env.TENANT_LOGO_URL?.trim() || loginLogo;
   await api("PATCH", "branding", {
     colors: { primary: theme.colors.primary_button, page_background: theme.page_background.background_color },
-    logo_url: "https://files.stupd.dev/branding/sso-logo.png",
+    ...(tenantLogo ? { logo_url: tenantLogo } : {}),
   });
   log(
-    `ok theme ${current.themeId}${URL_ARG ? ` (font and logo from ${URL_ARG})` : " (no font or logo: set PORTAL_HOST)"}`,
+    `ok theme ${current.themeId} (font: ${theme.fonts.font_url || "none, set PORTAL_HOST"}; logo: ${loginLogo || "none"})`,
   );
 }
 

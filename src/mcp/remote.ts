@@ -3,7 +3,7 @@
  *
  * This Worker is the authorization server MCP clients see (discovery, dynamic registration and
  * client metadata documents, token endpoint: @cloudflare/workers-oauth-provider, state in OAUTH_KV).
- * People sign in through Auth0 with the "IAM Portal MCP" client, which yields an access token for
+ * People sign in through Auth0 with the portal's MCP client ("<APP_NAME> MCP"), which yields an access token for
  * the portal API. MCP tools call that API in-process with it, so the API's permission checks and
  * audit log apply exactly as in the web UI.
  *
@@ -22,6 +22,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import api from "../api";
+import { BRANDING } from "../shared/branding";
 import { type Portal, registerTools } from "./tools";
 
 export const MCP_PATH = "/mcp";
@@ -123,8 +124,8 @@ function consentPage(d: ConsentDescription, handle: string, headers: Headers) {
     ? `Published by <strong>${esc(d.clientDomain)}</strong>.`
     : "This app registered itself; its name is not verified.";
   return page(
-    `Allow ${d.clientName} to use IAM Portal?`,
-    `<h1>Allow ${name} to use IAM Portal as you?</h1>
+    `Allow ${d.clientName} to use ${BRANDING.appName}?`,
+    `<h1>Allow ${name} to use ${esc(BRANDING.appName)} as you?</h1>
 <p>${origin} Access will be sent to <strong>${esc(d.redirectHost)}</strong>.</p>
 ${d.redirectIsLoopback ? '<p class="warn">This sends access to an app on your computer. Continue only if you just started connecting from it.</p>' : ""}
 <p>It can do anything your portal permissions allow, such as changing groups and roles. Every change is in the audit log under your name.</p>
@@ -271,7 +272,7 @@ export function mcpProvider(origin: string, app: Parameters<typeof withAuthPages
       resourceMetadata: {
         resource: `${origin}${MCP_PATH}`,
         authorization_servers: [origin],
-        resource_name: "IAM Portal",
+        resource_name: BRANDING.appName,
       },
       accessTokenTTL: 3600,
       refreshTokenTTL: 30 * 24 * 3600,

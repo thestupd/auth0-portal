@@ -1,5 +1,16 @@
 {
   "name": "iam-portal",
+  "version": "0.0.0",
+  "description": "Self-hosted access management for Auth0: users, groups, roles, permissions and service accounts, on Cloudflare Workers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thestupd/iam-portal.git"
+  },
+  "homepage": "https://github.com/thestupd/iam-portal#readme",
+  "bugs": {
+    "url": "https://github.com/thestupd/iam-portal/issues"
+  },
   "private": true,
   "type": "module",
   "scripts": {
