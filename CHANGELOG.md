@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/thestupd/auth0-portal/compare/v0.1.0...v0.2.0) (2026-12-19)
+
+
+### Features
+
+* one-click Deploy to Cloudflare with a first-run setup page ([#5](https://github.com/thestupd/auth0-portal/issues/5)) ([b584fd3](https://github.com/thestupd/auth0-portal/commit/b584fd3e38782e9cb669c87130bf0418c8f73409))
+
 ## 0.1.0 (2026-12-18)
 
 
