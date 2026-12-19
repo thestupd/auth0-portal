@@ -44,6 +44,10 @@ export default defineConfig({
       AUTH0_SPA_CLIENT_ID: bindings.text(env("AUTH0_SPA_CLIENT_ID")),
       // Connections enabled on sign-in clients created from the portal.
       AUTH0_DEFAULT_CONNECTIONS: bindings.text(env("AUTH0_DEFAULT_CONNECTIONS", "google-oauth2")),
+      // With both set, the Worker re-applies its Auth0 setup after each deploy (src/setup/runtime.ts), so a
+      // deployment built by Workers Builds needs no `npm run bootstrap` step. Empty: setup page values.
+      CLAIM_NAMESPACE: bindings.text(env("CLAIM_NAMESPACE")),
+      PORTAL_URL: bindings.text(PORTAL_HOST ? `https://${PORTAL_HOST}` : ""),
       // May claim the administrator role once, while no administrator exists. Empty: nobody.
       BOOTSTRAP_ADMIN_EMAIL: bindings.text(env("BOOTSTRAP_ADMIN_EMAIL", "").toLowerCase()),
       // Remote MCP (/mcp): the "IAM Portal MCP" Auth0 client (public, written to .env by bootstrap)

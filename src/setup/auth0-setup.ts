@@ -147,12 +147,17 @@ export async function setupAuth0(m: Mgmt, input: SetupInput): Promise<SetupResul
   });
   await enableConnections(spaClientId);
 
-  // The remote MCP endpoint (/mcp) signs people in through this one (auth code + PKCE).
+  // The remote MCP endpoint (/mcp) signs people in through this one (auth code + PKCE). Callbacks
+  // added elsewhere (e.g. local development by `npm run bootstrap`) are kept.
+  const mcpExisting = clients.find((c) => c.client_metadata?.iam_portal === "mcp");
+  const mcpCallbacks = [
+    ...new Set([...(mcpExisting?.callbacks ?? []), ...input.origins.map((o) => `${o}/oauth/callback`)]),
+  ];
   const mcpClientId = await upsert("mcp", {
     name: `${appName} MCP`,
     description: "Remote MCP endpoint (/mcp): MCP clients act as you through the portal API.",
     app_type: "native",
-    callbacks: input.origins.map((o) => `${o}/oauth/callback`),
+    callbacks: mcpCallbacks,
     allowed_logout_urls: [],
     grant_types: ["authorization_code", "refresh_token"],
     token_endpoint_auth_method: "none",

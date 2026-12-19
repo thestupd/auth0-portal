@@ -9,7 +9,8 @@
  *   set) and enters the tenant, the claims prefix and the first administrator. The Worker then does
  *   what `npm run bootstrap` does (auth0-setup.ts) and stores the client ids.
  * - After each deploy, the hourly job applies the Auth0 setup again once (new login action code,
- *   theme), for deployments set up here. Ones configured through the environment use CI's bootstrap.
+ *   theme), whenever a claims prefix is known: from the setup page, or CLAIM_NAMESPACE in the build
+ *   environment (a deployment built by Workers Builds from the environment).
  */
 import actionCode from "../../auth0/actions/rbac-claims.js?raw";
 import theme from "../../auth0/branding/theme.json";
@@ -98,13 +99,13 @@ export async function runSetup(env: Env, req: SetupRequest, log: (m: string) => 
 
 /**
  * After a deploy (new build) applies the Auth0 setup once more, so the login action and theme follow
- * the code. Only for deployments set up through the setup page: they are the ones that stored a
- * claims prefix; the others run `npm run bootstrap` in CI.
+ * the code. Needs a claims prefix (setup page, or CLAIM_NAMESPACE at build): it is never guessed, since
+ * apps read their claims by it. Deployments without one keep running `npm run bootstrap` themselves.
  */
 export async function reapplyIfStale(env: Env) {
   const stored = await storedSettings(env.DB);
   const s = effectiveSettings(env as unknown as Record<string, unknown>, stored);
-  if (!stored.CLAIM_NAMESPACE || !s.AUTH0_DOMAIN || !env.AUTH0_MGMT_CLIENT_ID) return;
+  if (!s.CLAIM_NAMESPACE || !s.AUTH0_DOMAIN || !env.AUTH0_MGMT_CLIENT_ID) return;
   const want = fingerprint(s.AUTH0_DOMAIN, s.CLAIM_NAMESPACE, s.PORTAL_URL);
   if (stored.SETUP_VERSION === want) return;
   const mgmt = await mgmtClient(s.AUTH0_DOMAIN, env.AUTH0_MGMT_CLIENT_ID, env.AUTH0_MGMT_CLIENT_SECRET);

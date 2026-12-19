@@ -316,6 +316,20 @@ git switch -c upgrade-v0.2.0 && git merge v0.2.0     # then open a PR; merging i
 ```
 
 Read the release notes' upgrade notes before merging: new settings, Auth0 scopes or migrations.
+
+### Building from this repository with Workers Builds
+
+If you control a repository with this code (this one, or your own copy), Cloudflare can build and deploy it
+without GitHub Actions: Worker > Settings > Build > Connect, then
+
+- **Branch:** `stable`. The release workflow moves it to each new release, so only releases deploy.
+- **Build command:** `npx cf build`. **Deploy command:** `npx cf deploy --prebuilt`.
+- **Build variables:** your settings from the [configuration table](#configuration) (`D1_DATABASE_ID`,
+  `OAUTH_KV_ID`, `PORTAL_HOST`, `AUTH0_*`, `CLAIM_NAMESPACE`, branding). The Management credentials stay Worker
+  secrets, which deploys keep.
+
+There is no bootstrap step: with `CLAIM_NAMESPACE` set, the Worker applies migrations on its first request and
+re-applies its Auth0 setup within the hour after each deploy. Build logs stay in your Cloudflare account.
 Before 1.0.0, minor versions may contain breaking changes; the changelog calls them out.
 
 ## Contributing
