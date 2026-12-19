@@ -16,6 +16,32 @@ permissions and service accounts, on Cloudflare Workers.
 
 TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzle, Biome. MIT licensed.
 
+## Deploy in one click
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/thestupd/auth0-portal)
+
+You need a Cloudflare account and an Auth0 tenant (the free plans of both are enough to start).
+
+1. **Press the button.** Cloudflare copies this repository into your GitHub account, creates the Worker,
+   its D1 database and KV namespace, builds and deploys it. Later pushes to your copy deploy again.
+2. **Open the Worker's URL.** A new deployment shows its setup page (`/setup`).
+3. **Give it Auth0 Management access.** In Auth0, create a Machine to Machine application authorized for the
+   Management API with the scopes the setup page lists ([also below](#auth0-management-client)). In the
+   Cloudflare dashboard, add its id and secret to the Worker as the secrets `AUTH0_MGMT_CLIENT_ID` and
+   `AUTH0_MGMT_CLIENT_SECRET` (Workers & Pages > your Worker > Settings > Variables and Secrets).
+4. **Connect.** On the setup page enter your Auth0 domain, the claims prefix and the first administrator's
+   email, and confirm with the Management client secret. The portal creates its API, role, sign-in clients,
+   login action and login page theme in your tenant (what `npm run bootstrap` does).
+5. **Sign in** as that administrator and press **Become administrator**.
+
+The database migrates itself, and after every later deploy the portal re-applies its Auth0 setup within the
+hour (login action, theme). Settings from the setup page live in the `settings` table; the Management
+credentials stay Worker secrets. To change the name or logo, set the [branding variables](#configuration) as
+build variables of your Worker (Settings > Build) and redeploy. To take new releases, merge them from this
+repository into your copy (see [Running your own deployment](#running-your-own-deployment)).
+
+The rest of this README covers the other way to run it: from a checkout, configured through `.env` and CI.
+
 ## Model
 
 | Concept         | Lives in                                         | Notes                                                                             |
@@ -97,6 +123,7 @@ src/db/schema.ts         Drizzle schema -> drizzle/ migrations
 src/routes/              Pages (TanStack Router file routes)
 src/shared/branding.ts   Name, logo and organization settings (from the environment, at build time)
 src/legal/pages.ts       Public About, Privacy and Terms pages
+src/setup/               First-run setup page, self-applied migrations, Auth0 setup shared with bootstrap
 auth0/actions/           Login action, deployed by bootstrap
 scripts/bootstrap.mjs    Auth0 setup (idempotent)
 ```
@@ -104,30 +131,36 @@ scripts/bootstrap.mjs    Auth0 setup (idempotent)
 ## Configuration
 
 Nothing deployment-specific is in the code. Settings come from environment variables: a git-ignored
-`.env` locally (copy `.env.example`, which explains each one), GitHub repo variables in CI.
+`.env` locally (copy `.env.example`, which explains each one), GitHub repo variables in CI. A deployment
+made with the button sets the Auth0 ones on its setup page instead; an environment variable with a value
+always wins over the setup page's.
 
-| Variable                    | Required  | Notes                                                                             |
-| --------------------------- | --------- | --------------------------------------------------------------------------------- |
-| `AUTH0_DOMAIN`              | yes       | Auth0 tenant domain; Management API                                               |
-| `AUTH0_LOGIN_DOMAIN`        | no        | Auth0 custom domain for sign-in and token issuer; default AUTH0_DOMAIN            |
-| `AUTH0_SPA_CLIENT_ID`       | yes       | written to `.env` by `npm run bootstrap`                                          |
-| `D1_DATABASE_ID`            | yes       | from `npx cf d1 create --name iam-portal`                                         |
-| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address                      |
-| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`             |
-| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                                        |
-| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                           |
-| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off             |
-| `OAUTH_KV_ID`               | yes       | KV namespace for MCP OAuth state (`npx cf kv namespaces create`)                  |
-| `CLAIM_NAMESPACE`           | yes       | prefix of the groups/roles/permissions claims, e.g. `https://example.com/`        |
-| `WORKER_NAME`               | no        | Cloudflare Worker name; default `iam-portal`                                      |
-| `APP_NAME`                  | no        | name in the app, tab title, MCP consent page, Auth0 clients; default `IAM Portal` |
-| `APP_LOGO_URL`              | no        | logo and favicon; default `/logo.svg`                                             |
-| `LOGIN_LOGO_URL`            | no        | Auth0 login page logo; default `https://$PORTAL_HOST/logo.svg`                    |
-| `TENANT_LOGO_URL`           | no        | Auth0 tenant branding logo; default `LOGIN_LOGO_URL`                              |
-| `ORG_NAME`                  | no        | turns on the public pages (below); who runs the deployment                        |
-| `SSO_NAME`                  | no        | sign-in service name on the public pages; default `$ORG_NAME SSO`                 |
-| `SUPPORT_EMAIL`             | no        | contact on the public pages                                                       |
-| `LEGAL_UPDATED`             | no        | "Last updated" date on Privacy and Terms                                          |
+| Variable                    | Required  | Notes                                                                                       |
+| --------------------------- | --------- | ------------------------------------------------------------------------------------------- |
+| `AUTH0_DOMAIN`              | yes*      | Auth0 tenant domain; Management API                                                         |
+| `AUTH0_LOGIN_DOMAIN`        | no        | Auth0 custom domain for sign-in and token issuer; default AUTH0_DOMAIN                      |
+| `AUTH0_SPA_CLIENT_ID`       | yes*      | written to `.env` by `npm run bootstrap`                                                    |
+| `D1_DATABASE_ID`            | to deploy | existing D1 database; empty: one named `D1_DATABASE_NAME` (default `iam-portal`) is created |
+| `PORTAL_HOST`               | to deploy | production hostname; custom domain and Auth0 sign-in address                                |
+| `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`                       |
+| `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                                                  |
+| `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                                     |
+| `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off                       |
+| `OAUTH_KV_ID`               | to deploy | KV namespace for MCP OAuth state; empty: one is created                                     |
+| `CLAIM_NAMESPACE`           | yes*      | prefix of the groups/roles/permissions claims, e.g. `https://example.com/`                  |
+| `WORKER_NAME`               | no        | Cloudflare Worker name; default `iam-portal`                                                |
+| `APP_NAME`                  | no        | name in the app, tab title, MCP consent page, Auth0 clients; default `IAM Portal`           |
+| `APP_LOGO_URL`              | no        | logo and favicon; default `/logo.svg`                                                       |
+| `LOGIN_LOGO_URL`            | no        | Auth0 login page logo; default `https://$PORTAL_HOST/logo.svg`                              |
+| `TENANT_LOGO_URL`           | no        | Auth0 tenant branding logo; default `LOGIN_LOGO_URL`                                        |
+| `ORG_NAME`                  | no        | turns on the public pages (below); who runs the deployment                                  |
+| `SSO_NAME`                  | no        | sign-in service name on the public pages; default `$ORG_NAME SSO`                           |
+| `SUPPORT_EMAIL`             | no        | contact on the public pages                                                                 |
+| `LEGAL_UPDATED`             | no        | "Last updated" date on Privacy and Terms                                                    |
+
+\* Not needed for a deployment made with the button: its setup page provides them. `npm run deploy` and CI
+still require `D1_DATABASE_ID` and `OAUTH_KV_ID`, so an existing deployment never gets a new, empty database
+because a variable went missing.
 
 Branding is baked in at build time (`src/shared/branding.ts`, injected by `vite.config.ts`), and bootstrap
 applies the Auth0 side (client names, login page logo, the action's claim prefix): change a value, then build,
@@ -161,12 +194,12 @@ npm install
 cp .env.example .env                    # set AUTH0_DOMAIN, D1_DATABASE_ID, OAUTH_KV_ID, CLAIM_NAMESPACE
 cp .dev.vars.example .dev.vars          # Management M2M credentials
 npm run bootstrap -- --admin you@example.com   # Auth0 API, admin role, SPA client, login action
-npm run db:migrate:local
 npm run dev                              # open http://iam.localhost:3000 (plain localhost always shows an Auth0 consent screen)
 ```
 
-Sign in, then press **Become administrator** on the home page (only offered to `BOOTSTRAP_ADMIN_EMAIL`, and only while
-no administrator exists).
+The Worker applies the database migrations itself on its first request (`src/setup/migrate.ts`, recorded in
+`d1_migrations` like `cf d1 migrations apply`). Sign in, then press **Become administrator** on the home page
+(only offered to `BOOTSTRAP_ADMIN_EMAIL`, and only while no administrator exists).
 
 ## Account linking
 
@@ -283,6 +316,20 @@ git switch -c upgrade-v0.2.0 && git merge v0.2.0     # then open a PR; merging i
 ```
 
 Read the release notes' upgrade notes before merging: new settings, Auth0 scopes or migrations.
+
+### Building from this repository with Workers Builds
+
+If you control a repository with this code (this one, or your own copy), Cloudflare can build and deploy it
+without GitHub Actions: Worker > Settings > Build > Connect, then
+
+- **Branch:** `stable`. The release workflow moves it to each new release, so only releases deploy.
+- **Build command:** `npx cf build`. **Deploy command:** `npx cf deploy --prebuilt`.
+- **Build variables:** your settings from the [configuration table](#configuration) (`D1_DATABASE_ID`,
+  `OAUTH_KV_ID`, `PORTAL_HOST`, `AUTH0_*`, `CLAIM_NAMESPACE`, branding). The Management credentials stay Worker
+  secrets, which deploys keep.
+
+There is no bootstrap step: with `CLAIM_NAMESPACE` set, the Worker applies migrations on its first request and
+re-applies its Auth0 setup within the hour after each deploy. Build logs stay in your Cloudflare account.
 Before 1.0.0, minor versions may contain breaking changes; the changelog calls them out.
 
 ## Contributing

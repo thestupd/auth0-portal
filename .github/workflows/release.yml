@@ -27,6 +27,21 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # `stable` follows the latest release: deployments that build from this repository (Workers
+      # Builds watching `stable`) get each release, never unreleased work on main.
+      - name: Move stable to the release
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/heads/stable" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/stable" -f sha="$SHA" -F force=false >/dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/heads/stable -f sha="$SHA" >/dev/null
+          fi
+          echo "stable -> ${{ steps.release.outputs.tag_name }} ($SHA)"
       # The release PR is made with GITHUB_TOKEN, which starts no workflows, so its required `check`
       # would never run. A dispatched run is the exception: run CI on the release branch.
       - name: Check the release PR

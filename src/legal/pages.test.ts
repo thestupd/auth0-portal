@@ -17,6 +17,8 @@ describe("brandingFrom", () => {
       ssoName: "",
       supportEmail: "",
       legalUpdated: "",
+      loginLogoUrl: "",
+      tenantLogoUrl: "",
     });
   });
   it("derives the SSO name from the organization and trims values", () => {

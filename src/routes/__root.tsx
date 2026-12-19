@@ -46,7 +46,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
 });
 
-type PublicConfig = { domain: string; clientId: string; audience: string };
+type PublicConfig = { domain: string; clientId: string; audience: string; setup?: boolean };
 
 function Providers({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -54,9 +54,12 @@ function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json() as Promise<PublicConfig>)
-      .then((c) =>
-        c.clientId ? setConfig(c) : setError("AUTH0_SPA_CLIENT_ID is not configured. Run `npm run bootstrap`."),
-      )
+      .then((c) => {
+        // A new deployment: the Worker's setup page connects it to Auth0.
+        if (c.setup) window.location.replace("/setup");
+        else if (c.clientId) setConfig(c);
+        else setError("AUTH0_SPA_CLIENT_ID is not configured. Run `npm run bootstrap`.");
+      })
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <Splash message={error} error />;

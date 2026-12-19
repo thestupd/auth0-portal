@@ -2,6 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { auditLog, invites } from "../db";
+import { gapsOf } from "../setup/runtime";
 import { P } from "../shared/permissions";
 import { actorOf, audit } from "./audit";
 import { canClaimAdmin, claimAdmin } from "./bootstrap";
@@ -20,10 +21,15 @@ api.onError((err, c) => {
   return c.json({ error: "Internal error" }, 500);
 });
 
-/** Public: what the browser needs to start sign-in. */
-api.get("/config", (c) =>
-  c.json({ domain: c.env.AUTH0_LOGIN_DOMAIN, clientId: c.env.AUTH0_SPA_CLIENT_ID, audience: c.env.AUTH0_AUDIENCE }),
-);
+/** Public: what the browser needs to start sign-in, or that the deployment still needs /setup. */
+api.get("/config", async (c) => {
+  if ((await gapsOf(c.env)).length) return c.json({ setup: true });
+  return c.json({
+    domain: c.env.AUTH0_LOGIN_DOMAIN,
+    clientId: c.env.AUTH0_SPA_CLIENT_ID,
+    audience: c.env.AUTH0_AUDIENCE,
+  });
+});
 
 api.use("/*", authenticate);
 

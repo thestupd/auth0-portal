@@ -16,6 +16,10 @@ export type Branding = {
   supportEmail: string;
   /** "Last updated" date on the Privacy and Terms pages, e.g. "16 December 2026". Empty: not shown. */
   legalUpdated: string;
+  /** Auth0 login page logo. Empty: the portal's own /logo.svg. */
+  loginLogoUrl: string;
+  /** Auth0 tenant branding logo. Empty: the login logo. */
+  tenantLogoUrl: string;
 };
 
 export const DEFAULT_APP_NAME = "IAM Portal";
@@ -31,6 +35,8 @@ export function brandingFrom(env: Record<string, string | undefined>): Branding 
     ssoName: v("SSO_NAME") || (orgName ? `${orgName} SSO` : ""),
     supportEmail: v("SUPPORT_EMAIL"),
     legalUpdated: v("LEGAL_UPDATED"),
+    loginLogoUrl: v("LOGIN_LOGO_URL"),
+    tenantLogoUrl: v("TENANT_LOGO_URL"),
   };
 }
 
