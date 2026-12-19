@@ -95,3 +95,15 @@ export const auditLog = sqliteTable(
   },
   (t) => [index("audit_log_at_idx").on(t.at)],
 );
+
+/**
+ * Deployment settings entered on the first-run setup page (src/setup/), for deployments made with
+ * the "Deploy to Cloudflare" button. Keys are the environment variable names they stand in for,
+ * e.g. AUTH0_DOMAIN; an environment variable with a value always wins. Never secrets: the Auth0
+ * Management credentials stay Worker secrets.
+ */
+export const settings = sqliteTable("settings", {
+  key: text().primaryKey(),
+  value: text().notNull(),
+  updatedAt: text("updated_at").notNull().default(now),
+});
