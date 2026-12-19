@@ -4,6 +4,7 @@ import {
   isActive,
   laterExpiry,
   linkProblem,
+  ownerChangeProblem,
   parseExpiry,
   pickPrimary,
   planChanges,
@@ -14,6 +15,8 @@ import {
   syncGuard,
   toDbTime,
   tokenPermissions,
+  ungrantablePortalPermissions,
+  urlProblem,
   withheldPortalPermissions,
 } from "./policy";
 
@@ -113,13 +116,20 @@ describe("account linking", () => {
     expect(p.user_id).toBe("a");
   });
 
-  it("only links distinct accounts with the same email", () => {
-    const a = { user_id: "google-oauth2|1", email: "A@x.com", identities: [{}] };
+  const a = { user_id: "google-oauth2|1", email: "a@x.com", email_verified: true, identities: [{}] };
+  const b = { user_id: "auth0|2", email: "a@X.com", email_verified: true, identities: [{}] };
+  it("links two accounts that verified the same email", () => {
+    expect(linkProblem(a, b)).toBeNull();
+  });
+  it("refuses self, different emails and accounts with their own linked methods", () => {
     expect(linkProblem(a, a)).toMatch(/itself/);
-    expect(linkProblem(a, { user_id: "auth0|2", email: "b@x.com" })).toMatch(/same email/);
-    expect(linkProblem(a, { user_id: "auth0|2", email: "a@x.com", identities: [{}, {}] })).toMatch(/Unlink/);
-    expect(linkProblem(a, { user_id: "auth0|2", email: "a@X.com", identities: [{}] })).toBeNull();
+    expect(linkProblem(a, { ...b, email: "b@x.com" })).toMatch(/same email/);
+    expect(linkProblem(a, { ...b, identities: [{}, {}] })).toMatch(/Unlink/);
     expect(linkProblem({ user_id: "x|1" }, { user_id: "y|2" })).toMatch(/same email/);
+  });
+  it("refuses when either account has not verified the email", () => {
+    expect(linkProblem(a, { ...b, email_verified: false })).toMatch(/verified/);
+    expect(linkProblem({ ...a, email_verified: undefined }, b)).toMatch(/verified/);
   });
 });
 
@@ -184,5 +194,60 @@ describe("withheldPortalPermissions", () => {
   });
   it("withholds nothing for other applications", () => {
     expect(withheldPortalPermissions("argocd", "iam-portal", ["sync", "admin"], held)).toEqual([]);
+  });
+});
+
+describe("ungrantablePortalPermissions", () => {
+  const portal = "api://iam-portal";
+  const all = ["users:read", "roles:assign", "groups:write"];
+  const perm = (api: string, name: string) => ({ resource_server_identifier: api, permission_name: name });
+  it("lists portal permissions the caller does not hold", () => {
+    const granted = [perm(portal, "users:read"), perm(portal, "roles:assign"), perm(portal, "groups:write")];
+    expect(ungrantablePortalPermissions(granted, portal, all, new Set(["users:read"]))).toEqual([
+      "groups:write",
+      "roles:assign",
+    ]);
+  });
+  it("is empty when the caller holds them all (administrators)", () => {
+    expect(ungrantablePortalPermissions([perm(portal, "roles:assign")], portal, all, new Set(all))).toEqual([]);
+  });
+  it("ignores other applications and the portal's access permission", () => {
+    const granted = [perm("api://argocd", "admin"), perm("api://argocd", "roles:assign"), perm(portal, "access")];
+    expect(ungrantablePortalPermissions(granted, portal, all, new Set())).toEqual([]);
+  });
+});
+
+describe("ownerChangeProblem", () => {
+  it("never lets owners change their own membership", () => {
+    expect(ownerChangeProblem({ ownerExpiresAt: null, self: true, expiry: undefined })).toMatch(/own membership/);
+  });
+  it("lets owners without an end date give any end date", () => {
+    expect(ownerChangeProblem({ ownerExpiresAt: null, self: false, expiry: null })).toBeNull();
+    expect(ownerChangeProblem({ ownerExpiresAt: null, self: false, expiry: "2030-01-01 00:00:00" })).toBeNull();
+  });
+  it("keeps access given by an expiring owner within the owner's own end date", () => {
+    const owner = { ownerExpiresAt: "2027-01-31 23:59:59", self: false };
+    expect(ownerChangeProblem({ ...owner, expiry: "2027-01-31 23:59:59" })).toBeNull();
+    expect(ownerChangeProblem({ ...owner, expiry: undefined })).toBeNull();
+    expect(ownerChangeProblem({ ...owner, expiry: "2027-02-01 00:00:00" })).toMatch(/not longer/);
+    expect(ownerChangeProblem({ ...owner, expiry: null })).toMatch(/not longer/);
+  });
+});
+
+describe("urlProblem", () => {
+  it("accepts https, and http on this machine", () => {
+    for (const u of ["https://app.example.com/cb", "http://localhost:3000/cb", "http://127.0.0.1/x"])
+      expect(urlProblem(u)).toBeNull();
+  });
+  it("refuses other schemes, even on localhost", () => {
+    for (const u of [
+      "javascript://localhost/%0aalert(1)",
+      "data://localhost/x",
+      "vbscript://localhost/x",
+      "http://example.com/cb",
+      "ftp://localhost/x",
+    ])
+      expect(urlProblem(u)).toMatch(/https/);
+    expect(urlProblem("not a url")).toMatch(/valid/);
   });
 });

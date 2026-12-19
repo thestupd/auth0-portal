@@ -13,14 +13,15 @@ import api from "./api";
 import { runScheduled } from "./api/jobs";
 import { LEGAL_PATHS, type LegalPath, renderLegal } from "./legal/pages";
 import { mcpProvider } from "./mcp/remote";
+import { secured } from "./security-headers";
 import { setupPage } from "./setup/page";
 import { liveEnv, reapplyIfStale } from "./setup/runtime";
 import { BRANDING } from "./shared/branding";
 
 const start = createServerEntry({ fetch: createStartHandler(defaultStreamHandler) });
 
-const app = {
-  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+const routes = {
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/setup") return setupPage(request, env);
     if (url.pathname.startsWith("/api/")) return api.fetch(request, env, ctx);
@@ -36,6 +37,17 @@ const app = {
         });
     }
     return start.fetch(request);
+  },
+};
+
+/** Everything the Worker serves itself, with security headers (src/security-headers.ts). */
+const app = {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return secured(await routes.fetch(request, env, ctx), {
+      loginDomain: env.AUTH0_LOGIN_DOMAIN,
+      https: new URL(request.url).protocol === "https:",
+      dev: import.meta.env.DEV,
+    });
   },
 };
 

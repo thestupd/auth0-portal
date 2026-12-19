@@ -74,6 +74,12 @@ function credentials() {
 }
 
 const creds = credentials();
+const list = (value, fallback) =>
+  (value?.trim() || fallback)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+const CONNECTIONS = list(process.env.AUTH0_DEFAULT_CONNECTIONS, "google-oauth2");
 const result = await setupAuth0(await mgmtClient(DOMAIN, creds.id, creds.secret), {
   domain: DOMAIN,
   audience: process.env.AUTH0_AUDIENCE?.trim() || "api://iam-portal",
@@ -83,10 +89,9 @@ const result = await setupAuth0(await mgmtClient(DOMAIN, creds.id, creds.secret)
   permissions: PORTAL_PERMISSIONS,
   origins: ["http://localhost:3000", "http://iam.localhost:3000", ...(URL_ARG ? [URL_ARG] : [])],
   portalUrl: URL_ARG ?? "",
-  connections: (process.env.AUTH0_DEFAULT_CONNECTIONS?.trim() || "google-oauth2")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean),
+  connections: CONNECTIONS,
+  // Accounts are linked automatically only between these (see auth0/actions/rbac-claims.js).
+  linkConnections: list(process.env.AUTH0_LINK_CONNECTIONS, CONNECTIONS.join(",")),
   loginLogoUrl: process.env.LOGIN_LOGO_URL?.trim(),
   tenantLogoUrl: process.env.TENANT_LOGO_URL?.trim(),
   actionCode: readFileSync(join(root, "auth0", "actions", "rbac-claims.js"), "utf8"),

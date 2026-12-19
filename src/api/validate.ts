@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { urlProblem } from "./policy";
 
 export function bad(message: string): never {
   throw new HTTPException(400, { message });
@@ -40,12 +41,8 @@ export function strList(body: Record<string, unknown>, key: string): string[] | 
 export function urlList(body: Record<string, unknown>, key: string) {
   const list = strList(body, key);
   for (const u of list ?? []) {
-    try {
-      const url = new URL(u);
-      if (url.protocol !== "https:" && url.hostname !== "localhost") bad(`${key}: ${u} must use https`);
-    } catch {
-      bad(`${key}: ${u} is not a valid URL`);
-    }
+    const problem = urlProblem(u);
+    if (problem) bad(`${key}: ${u} ${problem}`);
   }
   return list;
 }

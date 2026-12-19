@@ -92,7 +92,7 @@ export async function runSetup(env: Env, req: SetupRequest, log: (m: string) => 
     PORTAL_URL: req.portalUrl,
     AUTH0_SPA_CLIENT_ID: result.spaClientId,
     AUTH0_MCP_CLIENT_ID: result.mcpClientId,
-    SETUP_VERSION: fingerprint(req.domain, req.claimNamespace, req.portalUrl),
+    SETUP_VERSION: fingerprint(env, req.domain, req.claimNamespace, req.portalUrl),
   });
   return result;
 }
@@ -106,7 +106,7 @@ export async function reapplyIfStale(env: Env) {
   const stored = await storedSettings(env.DB);
   const s = effectiveSettings(env as unknown as Record<string, unknown>, stored);
   if (!s.CLAIM_NAMESPACE || !s.AUTH0_DOMAIN || !env.AUTH0_MGMT_CLIENT_ID) return;
-  const want = fingerprint(s.AUTH0_DOMAIN, s.CLAIM_NAMESPACE, s.PORTAL_URL);
+  const want = fingerprint(env, s.AUTH0_DOMAIN, s.CLAIM_NAMESPACE, s.PORTAL_URL);
   if (stored.SETUP_VERSION === want) return;
   const mgmt = await mgmtClient(s.AUTH0_DOMAIN, env.AUTH0_MGMT_CLIENT_ID, env.AUTH0_MGMT_CLIENT_SECRET);
   const result = await setupAuth0(mgmt, setupInput(env, s.AUTH0_DOMAIN, s.CLAIM_NAMESPACE, s.PORTAL_URL, console.log));
@@ -118,7 +118,18 @@ export async function reapplyIfStale(env: Env) {
   console.log(`Auth0 setup re-applied for build ${BUILD_ID}`);
 }
 
-const fingerprint = (domain: string, ns: string, portalUrl: string) => `${BUILD_ID}|${domain}|${ns}|${portalUrl}`;
+/** What the applied Auth0 setup depends on: a change to any of it applies the setup again. */
+const fingerprint = (env: Env, domain: string, ns: string, portalUrl: string) =>
+  [BUILD_ID, domain, ns, portalUrl, connectionsOf(env).join(","), linkConnectionsOf(env).join(",")].join("|");
+
+const list = (value: string | undefined, fallback: string) =>
+  (value?.trim() || fallback)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+const connectionsOf = (env: Env) => list(env.AUTH0_DEFAULT_CONNECTIONS, "google-oauth2");
+/** Connections the login action may link accounts between: AUTH0_LINK_CONNECTIONS, else the sign-in ones. */
+const linkConnectionsOf = (env: Env) => list(env.AUTH0_LINK_CONNECTIONS, connectionsOf(env).join(","));
 
 function setupInput(env: Env, domain: string, claimNamespace: string, portalUrl: string, log: (m: string) => void) {
   return {
@@ -130,10 +141,8 @@ function setupInput(env: Env, domain: string, claimNamespace: string, portalUrl:
     permissions: PORTAL_PERMISSIONS,
     origins: portalUrl ? [portalUrl] : [],
     portalUrl,
-    connections: (env.AUTH0_DEFAULT_CONNECTIONS || "google-oauth2")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
+    connections: connectionsOf(env),
+    linkConnections: linkConnectionsOf(env),
     loginLogoUrl: BRANDING.loginLogoUrl,
     tenantLogoUrl: BRANDING.tenantLogoUrl,
     actionCode,

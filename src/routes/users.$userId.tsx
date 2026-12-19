@@ -396,31 +396,21 @@ function UserPage() {
                       className="ml-auto"
                       icon={<Link2 className="h-3.5 w-3.5" />}
                       loading={link.isPending}
-                      disabled={o.linkedMethods > 1}
+                      disabled={o.linkedMethods > 1 || !o.emailVerified || !user.emailVerified}
                       title={
-                        o.linkedMethods > 1 ? "That account has its own linked methods; unlink them first" : undefined
+                        !o.emailVerified || !user.emailVerified
+                          ? "Both accounts must have verified the email before they can be linked"
+                          : o.linkedMethods > 1
+                            ? "That account has its own linked methods; unlink them first"
+                            : undefined
                       }
                       onClick={async () => {
                         if (
                           await confirm({
                             title: `Link ${o.connection ?? "this account"} into ${label}?`,
-                            description: (
-                              <>
-                                The other account stops existing on its own: its sign-in method opens this account, and
-                                its groups and direct roles move here.
-                                {!o.emailVerified && (
-                                  <>
-                                    {" "}
-                                    <b>
-                                      Its email is not verified, so anyone could have created it. Only link it if you
-                                      know it belongs to this person.
-                                    </b>
-                                  </>
-                                )}
-                              </>
-                            ),
+                            description:
+                              "The other account stops existing on its own: its sign-in method opens this account, and its groups and direct roles move here.",
                             confirmLabel: "Link accounts",
-                            danger: !o.emailVerified,
                           })
                         )
                           link.mutate(o.userId);

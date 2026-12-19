@@ -1,3 +1,10 @@
+# Static files (the Worker adds these, and a Content-Security-Policy, to what it serves itself:
+# src/security-headers.ts).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+
 # The Auth0 login page (another origin) loads the font and logo from here.
 /fonts/*
   Access-Control-Allow-Origin: *
