@@ -346,8 +346,9 @@ If you control a repository with this code (this one, or your own copy), Cloudfl
 without GitHub Actions: Worker > Settings > Build > Connect, then
 
 - **Branch:** `stable`. The release workflow moves it to each new release, so only releases deploy. Whatever
-  reaches that branch runs with your Auth0 Management credentials: in your own copy, protect it (a ruleset that
-  blocks force pushes and deletion and lets only GitHub Actions update it), as the upstream repository does.
+  reaches that branch runs with your Auth0 Management credentials: in your own copy, protect it with a ruleset
+  that blocks force pushes and deletion (in an organization, also let only GitHub Actions update it), keep write
+  access to the few people you trust with that, and protect `v*` tags from being moved, as the upstream repository does.
 - **Build command:** `npx cf build`. **Deploy command:** `npx cf deploy --prebuilt`.
 - **Build variables:** your settings from the [configuration table](#configuration) (`D1_DATABASE_ID`,
   `OAUTH_KV_ID`, `PORTAL_HOST`, `AUTH0_*`, `CLAIM_NAMESPACE`, branding). The Management credentials stay Worker
