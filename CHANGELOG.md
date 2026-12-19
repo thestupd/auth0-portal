@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.0](https://github.com/thestupd/auth0-portal/compare/v0.2.0...v0.3.0) (2026-12-19)
+
+
+### Features
+
+* AUTH0_LINK_CONNECTIONS limits automatic account linking to trusted connections ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+
+
+### Bug fixes
+
+* accounts are linked only when both have verified the email ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* delegated permissions (roles:write, roles:assign, groups:write, group ownership) can no longer pass on portal permissions the caller lacks ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* group owners cannot change their own membership or give access past their own end date ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* portal API access tokens last 15 minutes, so removed access takes effect quickly ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* security headers and a Content-Security-Policy on everything the Worker serves ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* sign-in and launch URLs must use https (http only on localhost) ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* the first-administrator claim requires a verified email and works once per address ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+* the login action adds the email claim only for verified emails ([b5bc4d6](https://github.com/thestupd/auth0-portal/commit/b5bc4d6a9eaeed1f240c6e0ed93c4fe850059a0c))
+
 ## [0.2.0](https://github.com/thestupd/auth0-portal/compare/v0.1.0...v0.2.0) (2026-12-19)
 
 
