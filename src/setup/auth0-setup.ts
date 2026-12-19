@@ -34,6 +34,11 @@ export type SetupInput = {
   portalUrl: string;
   /** Sign-in connections enabled on the portal's clients, e.g. ["google-oauth2"]. */
   connections: string[];
+  /**
+   * Connections whose verified emails the login action trusts enough to link accounts on its own
+   * (both accounts must come from one of them). Empty: the action links nothing; administrators can.
+   */
+  linkConnections: string[];
   loginLogoUrl?: string;
   tenantLogoUrl?: string;
   /** auth0/actions/rbac-claims.js */
@@ -45,6 +50,13 @@ export type SetupInput = {
 };
 
 export type SetupResult = { spaClientId: string; mcpClientId: string };
+
+/**
+ * Lifetime of the portal API's access tokens. The API trusts the permissions in a token until it
+ * expires, so this bounds how long a removed role, a block or an offboarding takes to bite.
+ * The app and MCP clients renew them with refresh tokens, which Auth0 refuses for blocked users.
+ */
+export const ACCESS_TOKEN_SECONDS = 900;
 
 const REFRESH_TOKEN = {
   rotation_type: "rotating",
@@ -77,6 +89,8 @@ export async function setupAuth0(m: Mgmt, input: SetupInput): Promise<SetupResul
     token_dialect: "access_token_authz",
     skip_consent_for_verifiable_first_party_clients: true,
     allow_offline_access: true, // refresh tokens for the remote MCP sign-in
+    token_lifetime: ACCESS_TOKEN_SECONDS,
+    token_lifetime_for_web: ACCESS_TOKEN_SECONDS,
   };
   let rs = (await all("resource-servers", "resource_servers")).find((s) => s.identifier === input.audience);
   if (!rs) {
@@ -204,6 +218,7 @@ export async function setupAuth0(m: Mgmt, input: SetupInput): Promise<SetupResul
     { name: "DOMAIN", value: input.domain },
     { name: "MGMT_CLIENT_ID", value: actionClient.client_id },
     { name: "MGMT_CLIENT_SECRET", value: actionSecret },
+    { name: "LINK_CONNECTIONS", value: input.linkConnections.join(",") },
   ];
   let action = (await api("GET", "actions/actions?actionName=rbac-claims")).actions?.[0];
   if (!action)

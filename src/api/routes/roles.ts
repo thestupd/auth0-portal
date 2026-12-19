@@ -6,6 +6,7 @@ import { P, PORTAL_APP, ROLE_NAME } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { Auth0, RolePermission } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
+import { assertMayPassOn } from "../grants";
 import { reconcileUsers, usersOfRoles } from "../reconcile";
 import { bad, jsonBody, str } from "../validate";
 import { listApplications } from "./applications";
@@ -104,6 +105,7 @@ route.post("/", requirePermission(P.rolesWrite), async (c) => {
   const description = str(b, "description", { max: 140 }) ?? "";
   const auth0 = c.get("auth0");
   const permissions = await parsePermissions(auth0, b.permissions ?? []);
+  assertMayPassOn(c, permissions, "This role");
   if ((await auth0.roles()).some((r) => r.name.toLowerCase() === name.toLowerCase()))
     bad(`Role ${name} already exists`);
   const role = await auth0.call<{ id: string }>("POST", "roles", { name, description });
@@ -120,6 +122,13 @@ route.patch("/:id", requirePermission(P.rolesWrite), async (c) => {
   const name = str(b, "name", { pattern: ROLE_NAME });
   const description = str(b, "description", { max: 140 });
   if (role.name === ADMIN_ROLE && name && name !== ADMIN_ROLE) bad(`${ADMIN_ROLE} cannot be renamed`);
+  // Names are unique: the administrator role in particular is found by its name.
+  if (
+    name &&
+    name !== role.name &&
+    (await auth0.roles()).some((r) => r.id !== id && r.name.toLowerCase() === name.toLowerCase())
+  )
+    bad(`Role ${name} already exists`);
   if (name !== undefined || description !== undefined) {
     await auth0.call("PATCH", `roles/${id}`, {
       name: name ?? role.name,
@@ -140,6 +149,7 @@ route.patch("/:id", requirePermission(P.rolesWrite), async (c) => {
     if (role.name === ADMIN_ROLE && remove.some((p) => p.resource_server_identifier === `api://${PORTAL_APP}`)) {
       bad(`${ADMIN_ROLE} must keep every portal permission`);
     }
+    assertMayPassOn(c, add, "Adding these permissions");
     if (add.length) await auth0.call("POST", `roles/${id}/permissions`, { permissions: add });
     if (remove.length) await auth0.call("DELETE", `roles/${id}/permissions`, { permissions: remove });
     changed = { added: add.map(key), removed: remove.map(key) };

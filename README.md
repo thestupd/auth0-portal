@@ -32,7 +32,8 @@ You need a Cloudflare account and an Auth0 tenant (the free plans of both are en
 4. **Connect.** On the setup page enter your Auth0 domain, the claims prefix and the first administrator's
    email, and confirm with the Management client secret. The portal creates its API, role, sign-in clients,
    login action and login page theme in your tenant (what `npm run bootstrap` does).
-5. **Sign in** as that administrator and press **Become administrator**.
+5. **Sign in** as that administrator and press **Become administrator**. It is offered only once that email is
+   verified on the Auth0 account, only while nobody is administrator, and only once per address.
 
 The database migrates itself, and after every later deploy the portal re-applies its Auth0 setup within the
 hour (login action, theme). Settings from the setup page live in the `settings` table; the Management
@@ -58,7 +59,8 @@ roles = direct ∪ group roles, `app_metadata.groups` = group names, `app_metada
 The `rbac-claims` login action (`auth0/actions/rbac-claims.js`) then:
 
 - blocks sign-in to a client with `client_metadata.app_identifier` unless that app is in `apps`
-- adds `<CLAIM_NAMESPACE>groups` (and `<CLAIM_NAMESPACE>roles` in the ID token) and `email` (access token) claims.
+- adds `<CLAIM_NAMESPACE>groups` (and `<CLAIM_NAMESPACE>roles` in the ID token) claims, and an `email` claim to
+  access tokens when the email is verified (an unverified address is never in a token).
   Auth0 restricts the plain names `groups`, `roles` and `permissions`, so the claims carry a prefix you choose.
 
 Sign-in never calls the portal, so a portal outage does not block anyone from signing in.
@@ -67,6 +69,19 @@ The portal owns all role assignments: roles granted elsewhere are removed when a
 Portal permissions (on `api://iam-portal`): `users:read|write`, `groups:read|write`, `roles:read|write|assign`,
 `applications:read|write`, `audit:read`. The **IAM Administrator** role holds all of them. Group owners manage their own
 group's members without any permission; granting roles needs `roles:assign`.
+
+Nobody passes on portal permissions they do not hold (`src/api/grants.ts`): granting a role, adding a permission to
+a role, giving a group roles, and adding someone to a group (or extending their end date) are refused when the
+role or group gives portal permissions the person doing it lacks. So `roles:write`, `roles:assign`, `groups:write`
+and group ownership never add up to administrator; administrators are unaffected. Other applications' permissions
+are not limited this way: `roles:assign` can grant any role for them.
+
+Group owners cannot change their own membership (for example lift their own end date), cannot give access that
+lasts longer than their own, and lose owner rights the moment their own membership ends.
+
+The portal API trusts the permissions in its access tokens, which last 15 minutes (`ACCESS_TOKEN_SECONDS` in
+`src/setup/auth0-setup.ts`); the app renews them with refresh tokens. A removed role or a block therefore takes
+effect within 15 minutes, and offboarding (which also revokes refresh tokens) at the latest then.
 
 ## Service accounts
 
@@ -98,8 +113,8 @@ once), rotate the secret, or delete it.
 - **End dates.** Group memberships and direct roles can have `expires_at`. Expired rows grant nothing
   immediately (every reconcile ignores them) and the hourly job deletes them and syncs Auth0.
 - **Offboarding.** `POST /api/users/:id/offboard` removes every membership, direct role and invite,
-  syncs Auth0, blocks the account and revokes its sessions and refresh tokens. It refuses to offboard
-  yourself or the last administrator.
+  syncs Auth0, blocks the account and revokes its sessions and refresh tokens. Access tokens it already holds
+  stop working when they expire, within 15 minutes. It refuses to offboard yourself or the last administrator.
 - **Drift sync.** Nightly (`40 2 * * *` UTC) and from the Audit page, the portal plans every user it or
   Auth0 associates with access and fixes differences (roles edited in the Auth0 dashboard, half-failed
   syncs). A safety check (`src/api/policy.ts`) refuses to apply when the portal database is empty, and
@@ -110,8 +125,11 @@ Cron triggers are declared in `cloudflare.config.ts` and must match `HOURLY_CRON
 `src/api/jobs.ts`. They don't fire under `npm run dev`.
 
 **Emergency access.** If the portal's data is lost, the safety check stops the nightly sync from stripping
-Auth0 roles. To regain admin, `BOOTSTRAP_ADMIN_EMAIL` can claim the administrator role again as long as
-nobody holds it; the Auth0 dashboard remains the last resort.
+Auth0 roles. Each address can claim the administrator role only once (the audit entry `bootstrap.claim-admin`
+records it), so a former administrator whose address is still configured cannot take it back. To regain admin
+while nobody holds the role, set the Worker variable `BOOTSTRAP_ADMIN_EMAIL` to another address you control
+(verified in Auth0), redeploy, sign in as it and press **Become administrator**. The Auth0 dashboard remains the
+last resort.
 
 ## Layout
 
@@ -145,6 +163,7 @@ always wins over the setup page's.
 | `BOOTSTRAP_ADMIN_EMAIL`     | no        | may claim the administrator role once; written by `bootstrap --admin`                       |
 | `AUTH0_AUDIENCE`            | no        | default `api://iam-portal`                                                                  |
 | `AUTH0_DEFAULT_CONNECTIONS` | no        | default `google-oauth2`                                                                     |
+| `AUTH0_LINK_CONNECTIONS`    | no        | connections accounts are linked between at sign-in; default `AUTH0_DEFAULT_CONNECTIONS`     |
 | `AUTH0_MCP_CLIENT_ID`       | for MCP   | remote MCP sign-in client; written by `npm run bootstrap`; empty: off                       |
 | `OAUTH_KV_ID`               | to deploy | KV namespace for MCP OAuth state; empty: one is created                                     |
 | `CLAIM_NAMESPACE`           | yes*      | prefix of the groups/roles/permissions claims, e.g. `https://example.com/`                  |
@@ -206,13 +225,17 @@ The Worker applies the database migrations itself on its first request (`src/set
 One person keeps one account even with several sign-in methods (Google, password, ...):
 
 - **Automatic, at sign-in** (`auth0/actions/rbac-claims.js`): when an account with a verified email signs in
-  and exactly one other account has the same verified email, they are linked. The older account stays;
+  and exactly one other account has the same verified email, they are linked, if both come from a connection
+  in `AUTH0_LINK_CONNECTIONS` (default: `AUTH0_DEFAULT_CONNECTIONS`). List only connections that verify email
+  addresses themselves: linking trusts their `email_verified`, and an enterprise or custom connection that sets
+  it loosely would let its accounts take over others. The older account stays;
   the other becomes one of its sign-in methods, and the sign-in continues as the older account. Runs once
   per account (`app_metadata.link_checked`); never on unverified emails; a blocked older account denies the
   sign-in; a failure never blocks a sign-in. The action uses its own client, "<APP_NAME> login action"
   (read/update users, read roles), created by `npm run bootstrap`.
 - **By an administrator** (user page, "Account and sign-in methods"): lists other accounts with the same
-  email and links one in, moving its groups and direct roles (longer end date wins). Linked methods can
+  email and links one in, moving its groups and direct roles (longer end date wins). Both accounts must have
+  verified the email: otherwise whoever signed up with the address would get this account. Linked methods can
   be unlinked; the unlinked account starts empty.
 - **Clean-up**: the nightly sync moves groups and roles of accounts the login action linked away
   (audit `user.link.adopt`).
@@ -246,7 +269,7 @@ log under your name.
 - Sign-in: the Worker is the OAuth server MCP clients see (discovery, dynamic registration, client
   metadata documents; `@cloudflare/workers-oauth-provider`, state in the `OAUTH_KV` namespace). It
   shows a consent page naming the client and where access goes, then sends you to Auth0 with the
-  "<APP_NAME> MCP" client. MCP tokens last an hour and refresh for 30 days.
+  "<APP_NAME> MCP" client. MCP tokens never outlive the Auth0 token they carry (15 minutes) and refresh for 30 days.
 - Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
   `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
   `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `list_roles`,
@@ -322,7 +345,9 @@ Read the release notes' upgrade notes before merging: new settings, Auth0 scopes
 If you control a repository with this code (this one, or your own copy), Cloudflare can build and deploy it
 without GitHub Actions: Worker > Settings > Build > Connect, then
 
-- **Branch:** `stable`. The release workflow moves it to each new release, so only releases deploy.
+- **Branch:** `stable`. The release workflow moves it to each new release, so only releases deploy. Whatever
+  reaches that branch runs with your Auth0 Management credentials: in your own copy, protect it (a ruleset that
+  blocks force pushes and deletion and lets only GitHub Actions update it), as the upstream repository does.
 - **Build command:** `npx cf build`. **Deploy command:** `npx cf deploy --prebuilt`.
 - **Build variables:** your settings from the [configuration table](#configuration) (`D1_DATABASE_ID`,
   `OAUTH_KV_ID`, `PORTAL_HOST`, `AUTH0_*`, `CLAIM_NAMESPACE`, branding). The Management credentials stay Worker

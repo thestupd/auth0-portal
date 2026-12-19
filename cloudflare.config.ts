@@ -44,6 +44,8 @@ export default defineConfig({
       AUTH0_SPA_CLIENT_ID: bindings.text(env("AUTH0_SPA_CLIENT_ID")),
       // Connections enabled on sign-in clients created from the portal.
       AUTH0_DEFAULT_CONNECTIONS: bindings.text(env("AUTH0_DEFAULT_CONNECTIONS", "google-oauth2")),
+      // Connections the login action links accounts between (same verified email). Empty: the above.
+      AUTH0_LINK_CONNECTIONS: bindings.text(env("AUTH0_LINK_CONNECTIONS")),
       // With both set, the Worker re-applies its Auth0 setup after each deploy (src/setup/runtime.ts), so a
       // deployment built by Workers Builds needs no `npm run bootstrap` step. Empty: setup page values.
       CLAIM_NAMESPACE: bindings.text(env("CLAIM_NAMESPACE")),

@@ -8,6 +8,10 @@ on:
   # GITHUB_TOKEN start no workflows, but main requires the check job on every pull request.
   workflow_dispatch:
 
+# Read-only token: the jobs only check out, build and deploy with their own credentials.
+permissions:
+  contents: read
+
 # Deployment settings (see .env.example): GitHub repo variables.
 env:
   AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
@@ -15,6 +19,7 @@ env:
   AUTH0_SPA_CLIENT_ID: ${{ vars.AUTH0_SPA_CLIENT_ID }}
   AUTH0_AUDIENCE: ${{ vars.AUTH0_AUDIENCE }}
   AUTH0_DEFAULT_CONNECTIONS: ${{ vars.AUTH0_DEFAULT_CONNECTIONS }}
+  AUTH0_LINK_CONNECTIONS: ${{ vars.AUTH0_LINK_CONNECTIONS }}
   BOOTSTRAP_ADMIN_EMAIL: ${{ vars.BOOTSTRAP_ADMIN_EMAIL }}
   D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
   PORTAL_HOST: ${{ vars.PORTAL_HOST }}
@@ -41,8 +46,8 @@ jobs:
       D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID || '00000000-0000-0000-0000-000000000000' }}
       OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID || '00000000000000000000000000000000' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
@@ -69,8 +74,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm

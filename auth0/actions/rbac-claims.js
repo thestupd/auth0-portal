@@ -3,10 +3,13 @@
  *
  * 1. Account linking. On sign-in, if this account has a verified email and exactly one other
  *    account has the same verified email, the two are linked into one Auth0 user: the older
- *    account stays (the primary) and the other becomes one of its sign-in methods. The check runs
- *    once per account (app_metadata.link_checked). Anything ambiguous is left for an administrator
- *    to link from the IAM portal's user page. The portal moves the linked-away account's groups and
- *    roles to the primary on its nightly sync.
+ *    account stays (the primary) and the other becomes one of its sign-in methods. Both accounts
+ *    must come from a connection listed in the LINK_CONNECTIONS secret: linking trusts the
+ *    connection's `email_verified`, and one that sets it loosely (some enterprise or custom OIDC
+ *    connections) would let its accounts take over others. The check runs once per account
+ *    (app_metadata.link_checked). Anything ambiguous is left for an administrator to link from the
+ *    IAM portal's user page. The portal moves the linked-away account's groups and roles to the
+ *    primary on its nightly sync.
  *
  * 2. Access. Reads what the IAM portal wrote to app_metadata:
  *      groups  string[]  group names            -> `<CLAIM_NAMESPACE>groups` claim (ID + access token)
@@ -26,9 +29,13 @@
  *    Apps that only read the ID token (ArgoCD, Cloudflare Access) match on it. Needs the
  *    Management API secrets below; without them the claim is left out.
  *
+ * The access token's `email` claim is only set for a verified email, so no app (nor the portal)
+ * mistakes an address someone merely typed in for one they own.
+ *
  * Secrets (set by bootstrap): CLAIM_NAMESPACE and APP_NAME (from the portal's settings); DOMAIN,
  * MGMT_CLIENT_ID, MGMT_CLIENT_SECRET for the "<APP_NAME> login action" client (read:users,
- * update:users, read:roles). Without the last three, linking is skipped and only step 2 runs.
+ * update:users, read:roles); LINK_CONNECTIONS (comma-separated connection names). Without the
+ * Management ones, linking is skipped and only step 2 runs; without LINK_CONNECTIONS, linking is skipped.
  */
 
 exports.onExecutePostLogin = async (event, api) => {
@@ -65,7 +72,7 @@ exports.onExecutePostLogin = async (event, api) => {
     return;
   }
 
-  if (user.email) api.accessToken.setCustomClaim("email", user.email);
+  if (user.email && user.email_verified) api.accessToken.setCustomClaim("email", user.email);
   if (!CLAIM_NS) {
     console.log("CLAIM_NAMESPACE secret is not set: no groups, roles or permissions claims (run bootstrap)");
     return;
@@ -107,13 +114,19 @@ async function linkSameEmail(event, api) {
   const user = event.user;
   const s = event.secrets || {};
   if (!s.DOMAIN || !s.MGMT_CLIENT_ID || !s.MGMT_CLIENT_SECRET) return null;
+  const trusted = String(s.LINK_CONNECTIONS || "")
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const fromTrusted = (u) => trusted.includes(u.identities?.[0]?.connection);
   if (!user.email || !user.email_verified) return null;
   if ((user.identities || []).length > 1) return null;
   if (user.app_metadata?.link_checked) return null;
+  if (!fromTrusted(user)) return null;
 
   const call = await managementApi(event, api);
   const others = (await call("GET", `users-by-email?email=${encodeURIComponent(user.email)}`)).filter(
-    (u) => u.user_id !== user.user_id && u.email_verified,
+    (u) => u.user_id !== user.user_id && u.email_verified && fromTrusted(u),
   );
   if (others.length !== 1) {
     // None: nothing to link (a later duplicate is handled at its own first sign-in).

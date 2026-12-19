@@ -93,14 +93,20 @@ export function pickPrimary<T extends { user_id: string; created_at?: string }>(
   return a.user_id < b.user_id ? [a, b] : [b, a];
 }
 
-/** Why two accounts may not be linked, or null when they may. */
+/**
+ * Why two accounts may not be linked, or null when they may. Both must have proved they own the
+ * email: linking an account whose email is not verified would hand this account to whoever signed
+ * up with the address (e.g. a password sign-up with someone else's email).
+ */
 export function linkProblem(
-  primary: { user_id: string; email?: string; identities?: unknown[] },
-  secondary: { user_id: string; email?: string; identities?: unknown[] },
+  primary: { user_id: string; email?: string; email_verified?: boolean; identities?: unknown[] },
+  secondary: { user_id: string; email?: string; email_verified?: boolean; identities?: unknown[] },
 ) {
   if (primary.user_id === secondary.user_id) return "An account cannot be linked to itself";
   const pe = primary.email?.toLowerCase();
   if (!pe || pe !== secondary.email?.toLowerCase()) return "Only accounts with the same email can be linked";
+  if (!primary.email_verified || !secondary.email_verified)
+    return "Only accounts that have both verified the email can be linked";
   if ((secondary.identities?.length ?? 1) > 1)
     return "That account already has other sign-in methods linked to it. Unlink them first.";
   return null;
@@ -177,4 +183,59 @@ export function withheldPortalPermissions(
   held: ReadonlySet<string>,
 ): string[] {
   return appKey === portalApp ? wanted.filter((p) => !held.has(p)) : [];
+}
+
+/**
+ * The portal's own permissions (of `portalPermissions`, on the portal API `portalAudience`) that a set
+ * of role permissions gives and the caller does not hold. Whoever grants a role, adds a permission to
+ * a role or adds someone to a group may only pass on portal permissions they hold themselves, so no
+ * delegated permission (roles:write, roles:assign, groups:write, group ownership) leads to more.
+ * Other applications' permissions are not limited here.
+ */
+export function ungrantablePortalPermissions(
+  granted: readonly { resource_server_identifier: string; permission_name: string }[],
+  portalAudience: string,
+  portalPermissions: readonly string[],
+  held: ReadonlySet<string>,
+): string[] {
+  const out = new Set<string>();
+  for (const p of granted)
+    if (
+      p.resource_server_identifier === portalAudience &&
+      portalPermissions.includes(p.permission_name) &&
+      !held.has(p.permission_name)
+    )
+      out.add(p.permission_name);
+  return [...out].sort();
+}
+
+/**
+ * What a group owner (without groups:write) may not do to a membership, or null when it is allowed:
+ * change their own membership (e.g. lift their own end date), or give access that lasts longer than
+ * their own. `expiry` is the end date being set (null: none), or undefined when it is not changing.
+ */
+export function ownerChangeProblem(input: {
+  ownerExpiresAt: string | null;
+  self: boolean;
+  expiry: string | null | undefined;
+}): string | null {
+  if (input.self) return "You cannot change your own membership. Ask another owner or an administrator.";
+  if (input.expiry === undefined || !input.ownerExpiresAt) return null;
+  if (input.expiry === null || input.expiry > input.ownerExpiresAt)
+    return `Your own membership ends ${input.ownerExpiresAt} UTC: you can give access until then, not longer.`;
+  return null;
+}
+
+/** A sign-in or launch URL: https, or http on this machine (local development). */
+export function urlProblem(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "is not a valid URL";
+  }
+  if (url.protocol === "https:") return null;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol === "http:" && local) return null;
+  return "must use https";
 }

@@ -5,8 +5,9 @@ import { type Db, groupMembers, groupRoles, groups, invites } from "../../db";
 import { P, SLUG } from "../../shared/permissions";
 import { audit } from "../audit";
 import { type AppEnv, can, requirePermission } from "../context";
-import { parseExpiry } from "../policy";
-import { groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
+import { assertMayGrantGroup, assertMayGrantRoles } from "../grants";
+import { isActive, ownerChangeProblem, parseExpiry } from "../policy";
+import { activeMember, groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
 import { bad, bool, jsonBody, str, strList } from "../validate";
 
 const route = new Hono<AppEnv>();
@@ -17,19 +18,39 @@ async function getGroup(db: Db, id: string) {
   return g;
 }
 
-async function isOwner(db: Db, groupId: string, userId: string) {
-  const row = await db.query.groupMembers.findFirst({
-    columns: { isOwner: true },
+function membership(db: Db, groupId: string, userId: string) {
+  return db.query.groupMembers.findFirst({
+    columns: { isOwner: true, expiresAt: true },
     where: and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)),
   });
-  return Boolean(row?.isOwner);
 }
 
+/** An owner whose membership has not ended (a lapsed one keeps no owner rights until it is removed). */
+async function isOwner(db: Db, groupId: string, userId: string) {
+  const m = await membership(db, groupId, userId);
+  return Boolean(m?.isOwner && isActive(m.expiresAt));
+}
+
+/** Who is changing members: an administrator (groups:write), or an owner and when their own membership ends. */
+type Manager = { admin: true } | { admin: false; ownerExpiresAt: string | null };
+
 /** Admins (groups:write) manage every group; owners manage their own group's members. */
-async function assertCanManageMembers(c: Context<AppEnv>, groupId: string) {
+async function assertCanManageMembers(c: Context<AppEnv>, groupId: string): Promise<Manager> {
   const caller = c.get("caller");
-  if (can(caller, P.groupsWrite) || (await isOwner(c.get("db"), groupId, caller.sub))) return;
+  if (can(caller, P.groupsWrite)) return { admin: true };
+  const m = await membership(c.get("db"), groupId, caller.sub);
+  if (m?.isOwner && isActive(m.expiresAt)) return { admin: false, ownerExpiresAt: m.expiresAt };
   throw new HTTPException(403, { message: "Only group owners or administrators can change members" });
+}
+
+/**
+ * Owners cannot change their own membership or give access that outlasts their own
+ * (policy.ownerChangeProblem). `expiry` is the end date being set, undefined when it is not changing.
+ */
+function assertOwnerMay(manager: Manager, self: boolean, expiry: string | null | undefined) {
+  if (manager.admin) return;
+  const problem = ownerChangeProblem({ ownerExpiresAt: manager.ownerExpiresAt, self, expiry });
+  if (problem) throw new HTTPException(403, { message: problem });
 }
 
 function expiryFrom(body: Record<string, unknown>) {
@@ -66,7 +87,7 @@ route.get("/", async (c) => {
   const mine = db
     .select({ groupId: groupMembers.groupId, isOwner: groupMembers.isOwner })
     .from(groupMembers)
-    .where(eq(groupMembers.userId, caller.sub))
+    .where(and(eq(groupMembers.userId, caller.sub), activeMember))
     .as("me");
 
   const rows = await db
@@ -191,6 +212,10 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
   const before = (
     await db.select({ roleId: groupRoles.roleId }).from(groupRoles).where(eq(groupRoles.groupId, id))
   ).map((r) => r.roleId);
+  await assertMayGrantRoles(
+    c,
+    roleIds.filter((r) => !before.includes(r)),
+  );
   await db.batch([
     db.delete(groupRoles).where(eq(groupRoles.groupId, id)),
     ...roleIds.map((roleId) => db.insert(groupRoles).values({ groupId: id, roleId })),
@@ -211,12 +236,14 @@ route.post("/:id/members", async (c) => {
   const id = c.req.param("id");
   const db = c.get("db");
   await getGroup(db, id);
-  await assertCanManageMembers(c, id);
+  const manager = await assertCanManageMembers(c, id);
   const b = await jsonBody(c);
   const email = (str(b, "email", { required: true, max: 254 }) as string).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad("Enter a valid email address");
   const isOwnerFlag = bool(b, "isOwner") ?? false;
   const expiresAt = expiryFrom(b);
+  assertOwnerMay(manager, false, expiresAt);
+  await assertMayGrantGroup(c, id);
   const auth0 = c.get("auth0");
   // Only accounts that proved they own the email. An unverified account (e.g. a password sign-up
   // with someone else's address) gets nothing; the invite waits until the email is verified.
@@ -229,6 +256,8 @@ route.post("/:id/members", async (c) => {
     await audit(c, "group.invite.create", "group", id, { email, isOwner: isOwnerFlag, expiresAt });
     return c.json({ added: [], invited: email }, 201);
   }
+  // Adding an address of your own would re-add you with a new end date: the same as changing your membership.
+  if (found.some((u) => u.user_id === c.get("caller").sub)) assertOwnerMay(manager, true, expiresAt);
   for (const u of found) {
     await db
       .insert(groupMembers)
@@ -247,13 +276,22 @@ route.post("/:id/members", async (c) => {
 route.patch("/:id/members/:userId", async (c) => {
   const id = c.req.param("id");
   const userId = c.req.param("userId");
-  await assertCanManageMembers(c, id);
+  const manager = await assertCanManageMembers(c, id);
   const b = await jsonBody(c);
   const set: { isOwner?: boolean; expiresAt?: string | null } = {};
   const isOwnerFlag = bool(b, "isOwner");
   if (isOwnerFlag !== undefined) set.isOwner = isOwnerFlag;
   if ("expiresAt" in b) set.expiresAt = expiryFrom(b);
   if (!Object.keys(set).length) bad("Nothing to change");
+  const current = await membership(c.get("db"), id, userId);
+  if (!current) throw new HTTPException(404, { message: "Member not found" });
+  assertOwnerMay(manager, userId === c.get("caller").sub, set.expiresAt);
+  // Making access last longer (or restoring a lapsed one) gives the group's roles again.
+  const longer =
+    set.expiresAt !== undefined &&
+    current.expiresAt !== null &&
+    (set.expiresAt === null || set.expiresAt > current.expiresAt);
+  if (longer) await assertMayGrantGroup(c, id);
   const updated = await c
     .get("db")
     .update(groupMembers)

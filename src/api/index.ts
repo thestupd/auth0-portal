@@ -5,7 +5,7 @@ import { auditLog, invites } from "../db";
 import { gapsOf } from "../setup/runtime";
 import { P } from "../shared/permissions";
 import { actorOf, audit } from "./audit";
-import { canClaimAdmin, claimAdmin } from "./bootstrap";
+import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
 import { applyInvitesFor, syncAll } from "./jobs";
 import applications, { listApplications } from "./routes/applications";
@@ -69,7 +69,8 @@ api.get("/me", async (c) => {
 /** First-run only: BOOTSTRAP_ADMIN_EMAIL becomes administrator while no administrator exists. */
 api.post("/me/claim-admin", async (c) => {
   const roleId = await claimAdmin(c);
-  await audit(c, "bootstrap.claim-admin", "user", c.get("caller").sub, { roleId });
+  // This entry is also what keeps the address from claiming again (bootstrap.ts).
+  await audit(c, CLAIM_ACTION, "user", c.get("caller").sub, { roleId });
   return c.json({ ok: true });
 });
 

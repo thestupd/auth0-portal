@@ -5,6 +5,7 @@ import { P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { LogEvent } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
+import { assertMayGrantRoles } from "../grants";
 import { LinkError, linkAccounts } from "../linking";
 import { parseExpiry } from "../policy";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
@@ -161,6 +162,15 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
     }
   };
   const next = roleIds.map((roleId) => ({ userId: id, roleId, expiresAt: expiryOf(roleId) }));
+  // New grants, and existing ones made to last longer, may only pass on portal permissions the caller holds.
+  const longer = (roleId: string, to: string | null) => {
+    const from = prevExpiry.get(roleId) ?? null;
+    return from !== null && (to === null || to > from);
+  };
+  await assertMayGrantRoles(
+    c,
+    next.filter((v) => !before.includes(v.roleId) || longer(v.roleId, v.expiresAt)).map((v) => v.roleId),
+  );
   await db.batch([
     db.delete(userRoles).where(eq(userRoles.userId, id)),
     ...next.map((v) => db.insert(userRoles).values(v)),
