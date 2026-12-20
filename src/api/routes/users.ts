@@ -4,13 +4,13 @@ import { applicationOwners, groupMembers, groupRoles, groups, invites, userRoles
 import { P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { LogEvent } from "../auth0";
-import { type AppEnv, can, requirePermission } from "../context";
-import { assertMayAssign, assertMayGrantRoles, assignerOf } from "../grants";
+import { type AppEnv, requirePermission } from "../context";
+import { assertMayGrantRoles } from "../grants";
 import { LinkError, linkAccounts } from "../linking";
 import { parseExpiry } from "../policy";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
+import { ADMIN_ROLE } from "../role-ops";
 import { bad, bool, jsonBody, str, strList } from "../validate";
-import { ADMIN_ROLE } from "./roles";
 
 const route = new Hono<AppEnv>();
 
@@ -137,11 +137,8 @@ route.patch("/:id", requirePermission(P.usersWrite), async (c) => {
  * Replaces the user's direct role grants (group roles are unaffected).
  * Body: { roleIds: string[], expires?: { [roleId]: "2027-01-31" | ISO date-time | null } }.
  * A role kept without an `expires` entry keeps its current end date.
- * For people with roles:assign, and for application owners, who may add, remove and re-date the
- * roles of their applications only (the user's other direct roles must be sent back unchanged).
  */
-route.put("/:id/roles", async (c) => {
-  const assigner = await assignerOf(c);
+route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
   const id = c.req.param("id");
   const body = await jsonBody(c);
   const roleIds = strList(body, "roleIds") ?? bad("roleIds is required");
@@ -170,12 +167,6 @@ route.put("/:id/roles", async (c) => {
     const from = prevExpiry.get(roleId) ?? null;
     return from !== null && (to === null || to > from);
   };
-  await assertMayAssign(c, assigner, [
-    ...before.filter((r) => !roleIds.includes(r)),
-    ...next
-      .filter((v) => !before.includes(v.roleId) || (prevExpiry.get(v.roleId) ?? null) !== v.expiresAt)
-      .map((v) => v.roleId),
-  ]);
   await assertMayGrantRoles(
     c,
     next.filter((v) => !before.includes(v.roleId) || longer(v.roleId, v.expiresAt)).map((v) => v.roleId),
@@ -190,8 +181,7 @@ route.put("/:id/roles", async (c) => {
     removed: before.filter((r) => !roleIds.includes(r)),
     expires: Object.fromEntries(next.filter((v) => v.expiresAt).map((v) => [v.roleId, v.expiresAt])),
   });
-  // The user's full profile is for people who may read users, not for every application owner.
-  return can(c.get("caller"), P.usersRead) ? c.json(await userAccess(c, id)) : c.json({ ok: true });
+  return c.json(await userAccess(c, id));
 });
 
 /**

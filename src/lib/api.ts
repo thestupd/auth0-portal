@@ -89,7 +89,7 @@ export function useAction<V = void, R = unknown>(
 export type Perm = { app: string; value: string };
 export type Me = UserDetail & {
   portalPermissions: PortalPermission[];
-  /** Keys of the applications this person owns: they give and take away those applications' roles. */
+  /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
   ownedApps: string[];
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
@@ -160,14 +160,24 @@ export type GroupDetail = {
   invites: { email: string; isOwner: boolean; expiresAt: string | null; createdAt: string }[];
   roles: { id: string; name: string }[];
 };
-export type RoleSummary = { id: string; name: string; description: string; groups: number; directUsers: number };
+export type RoleSummary = {
+  id: string;
+  name: string;
+  description: string;
+  /** The application the role belongs to; null for a combination role. */
+  app: string | null;
+  groups: number;
+  directUsers: number;
+};
 export type RoleDetail = {
   id: string;
   name: string;
   description: string;
-  /** The application the role belongs to (several only for older roles that mix them). */
-  apps: string[];
-  /** Whether the caller may give this role to groups and users (roles:assign, or the application's owner). */
+  /** The application the role belongs to; null for a combination role. */
+  app: string | null;
+  /** Whether the caller may rename it, change its permissions and delete it. */
+  canEdit: boolean;
+  /** Whether the caller may give it to groups and users. */
   canGrant: boolean;
   permissions: Perm[];
   groups: { id: string; name: string }[];
@@ -180,7 +190,7 @@ export type AppOwner = {
   picture: string | null;
   addedAt: string;
 };
-export type AppRole = { id: string; name: string; description: string; shared: boolean };
+export type AppRole = { id: string; name: string; description: string };
 export type Application = {
   key: string;
   name: string;

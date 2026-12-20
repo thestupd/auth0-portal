@@ -25,10 +25,7 @@ export function registerTools(server: McpServer, portal: Portal) {
   }
   /** A group id, or a group name. */
   async function resolveGroup(group: string) {
-    let list = await portal<GroupRow[]>("GET", "/groups");
-    // Whoever gives roles (roles:assign, an application's owner) may name any group, also one they cannot open.
-    if (!list.some((x) => x.id === group || x.name === group))
-      list = await portal<GroupRow[]>("GET", "/groups/names").catch(() => list);
+    const list = await portal<GroupRow[]>("GET", "/groups");
     const g = list.find((x) => x.id === group || x.name === group);
     if (!g) throw new Error(`No group ${group}. Groups: ${list.map((x) => x.name).join(", ") || "none"}`);
     return g.id;
@@ -239,42 +236,72 @@ export function registerTools(server: McpServer, portal: Portal) {
       portal("PUT", `/groups/${enc(await resolveGroup(group))}/roles`, { roleIds: await resolveRoles(roles) }),
   );
 
+  const appArg = z
+    .string()
+    .optional()
+    .describe("Application key when the role is that application's own role: its owner needs no roles:* permission");
+  /** Where a role is managed from: under its application (owner or applications:write), or under Roles. */
+  async function rolePath(role: string, application?: string) {
+    if (!application) return `/roles/${enc((await resolveRoles([role]))[0])}`;
+    const roles = await portal<RoleRow[]>("GET", `/applications/${enc(application)}/roles`);
+    const r = roles.find((x) => x.id === role || x.name.toLowerCase() === role.toLowerCase());
+    if (!r)
+      throw new Error(`No role ${role} in ${application}. Roles: ${roles.map((x) => x.name).join(", ") || "none"}`);
+    return `/applications/${enc(application)}/roles/${enc(r.id)}`;
+  }
+  /** A group for a role assignment: any group, also one the caller cannot open. */
+  async function assignableGroup(group: string, application?: string) {
+    const list = await portal<GroupRow[]>(
+      "GET",
+      application ? `/applications/${enc(application)}/assignable-groups` : "/groups/names",
+    );
+    const g = list.find((x) => x.id === group || x.name === group);
+    if (!g) throw new Error(`No group ${group}. Groups: ${list.map((x) => x.name).join(", ") || "none"}`);
+    return g.id;
+  }
+
   tool(
     "give_role",
-    "Give one role to a group (every member gets it) or directly to a person by email. For roles:assign, and for the owner of the role's application.",
+    "Give one role to a group (every member gets it) or directly to a person by email. Needs roles:assign, or pass `application` to give one of an application's own roles as its owner.",
     {
       role: z.string().describe("Role name or id"),
+      application: appArg,
       group: groupArg.optional(),
       email: z.string().email().optional().describe("The person, instead of a group"),
       expiresAt: dateArg.optional().describe("End date for a person; groups have none"),
     },
     WRITE,
-    async ({ role, group, email, expiresAt }) => {
+    async ({ role, application, group, email, expiresAt }) => {
       if (Boolean(group) === Boolean(email)) throw new Error("Pass either group or email");
-      const [id] = await resolveRoles([role]);
+      const path = `${await rolePath(role, application)}/assignments`;
       return group
-        ? portal("PUT", `/roles/${enc(id)}/groups/${enc(await resolveGroup(group))}`)
-        : portal("POST", `/roles/${enc(id)}/users`, { email, expiresAt });
+        ? portal("POST", path, { groupId: await assignableGroup(group, application) })
+        : portal("POST", path, { email, expiresAt });
     },
   );
 
   tool(
     "take_role",
-    "Take one role away from a group, or a direct role from a user.",
-    { role: z.string().describe("Role name or id"), group: groupArg.optional(), user: userArg.optional() },
+    "Take one role away from a group, or a direct role from a user (by user id when you cannot search users).",
+    {
+      role: z.string().describe("Role name or id"),
+      application: appArg,
+      group: groupArg.optional(),
+      user: userArg.optional(),
+    },
     DESTRUCTIVE,
-    async ({ role, group, user }) => {
+    async ({ role, application, group, user }) => {
       if (Boolean(group) === Boolean(user)) throw new Error("Pass either group or user");
-      const [id] = await resolveRoles([role]);
+      const path = `${await rolePath(role, application)}/assignments`;
       return group
-        ? portal("DELETE", `/roles/${enc(id)}/groups/${enc(await resolveGroup(group))}`)
-        : portal("DELETE", `/roles/${enc(id)}/users/${enc(await resolveUser(user))}`);
+        ? portal("DELETE", `${path}?groupId=${enc(await assignableGroup(group, application))}`)
+        : portal("DELETE", `${path}?userId=${enc(await resolveUser(user))}`);
     },
   );
 
   tool(
     "list_roles",
-    "Roles you can see: all of them, or as an application's owner the roles of your applications.",
+    "All roles, with the application each belongs to (null: a combination role). An application's own roles: GET /applications/{key}/roles.",
     {},
     READ,
     () => portal("GET", "/roles"),
@@ -284,7 +311,7 @@ export function registerTools(server: McpServer, portal: Portal) {
 
   tool(
     "set_application_owner",
-    "Set the one owner of an application (replacing the current one), or remove the owner. The owner gives the application's roles to groups and users.",
+    "Set the one owner of an application (replacing the current one), or remove the owner. The owner manages the application, its permissions and roles, and gives those roles to groups and users. Needs applications:write.",
     {
       application: z.string().describe("Application key, e.g. grafana"),
       email: z.string().email().nullable().describe("The new owner's email, or null to remove the owner"),
