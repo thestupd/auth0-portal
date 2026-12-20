@@ -3,8 +3,8 @@
  *
  * Auth0 is the source of truth for applications (APIs), permissions, roles and
  * the roles a user effectively holds. D1 stores only what Auth0 cannot:
- * groups, their members/owners and roles, direct role grants, application owners,
- * pending invites and the audit log.
+ * groups, their members/owners and roles, direct role grants, application owners, which
+ * application a role belongs to, pending invites and the audit log.
  * After any change here the portal reconciles the affected users in Auth0.
  * User ids are Auth0 user ids (e.g. "google-oauth2|123"); role ids are Auth0 role ids.
  * Timestamps are UTC "YYYY-MM-DD HH:MM:SS" text, comparable with current_timestamp.
@@ -61,8 +61,9 @@ export const userRoles = sqliteTable(
 );
 
 /**
- * The owner of an application: the one person who may give and take away its roles
- * (src/api/grants.ts). An application has at most one owner; a person can own several.
+ * The owner of an application: the one person who, without any portal permission, may edit it,
+ * manage its permissions and roles, and give those roles to groups and users (src/api/grants.ts).
+ * An application has at most one owner; a person can own several.
  * `app_key` is the key in the application's Auth0 API identifier, `api://{key}`.
  */
 export const applicationOwners = sqliteTable(
@@ -73,6 +74,20 @@ export const applicationOwners = sqliteTable(
     addedAt: text("added_at").notNull().default(now),
   },
   (t) => [index("application_owners_user_idx").on(t.userId)],
+);
+
+/**
+ * The application a role belongs to. A role with a row here is an application role: it holds that
+ * application's permissions only, and the application's owner manages it and who gets it. A role
+ * without one is a combination role (any permissions), managed with roles:write and roles:assign.
+ */
+export const roleApplications = sqliteTable(
+  "role_applications",
+  {
+    roleId: text("role_id").primaryKey(),
+    appKey: text("app_key").notNull(),
+  },
+  (t) => [index("role_applications_app_idx").on(t.appKey)],
 );
 
 /**

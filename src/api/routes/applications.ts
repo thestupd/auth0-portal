@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { applicationOwners } from "../../db";
+import { applicationOwners, groupRoles, roleApplications, userRoles } from "../../db";
 import {
   ACCESS_PERMISSION,
   AUDIENCE_PREFIX,
@@ -15,11 +15,12 @@ import {
 import { audit } from "../audit";
 import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
 import { type AppEnv, can, requirePermission } from "../context";
-import { ownable, ownedAppKeys } from "../grants";
-import { roleAudiences } from "../policy";
+import { assertManagesApp, assertViewsApp, managesApp, ownable, ownedAppKeys, roleAppKey } from "../grants";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
+import { assignRole, createRole, deleteRole, roleDetail, unassignRole, updateRole } from "../role-ops";
 import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
 import { bad, jsonBody, str, urlList } from "../validate";
+import { groupNames } from "./groups";
 import { toActivity } from "./users";
 
 export type Application = {
@@ -117,13 +118,6 @@ async function createClient(env: Env, auth0: Auth0, key: string, name: string, f
 
 const route = new Hono<AppEnv>();
 
-/** An application is readable with applications:read, and by its owner. */
-async function assertCanView(c: Context<AppEnv>, key: string) {
-  if (can(c.get("caller"), P.applicationsRead)) return;
-  if (!(await ownedAppKeys(c)).includes(key))
-    throw new HTTPException(403, { message: "Missing permission: applications:read" });
-}
-
 /** Every application with applications:read; without it, the ones the caller owns. */
 route.get("/", async (c) => {
   const apps = await listApplications(c.get("auth0"));
@@ -135,7 +129,7 @@ route.get("/", async (c) => {
 
 route.get("/:key", async (c) => {
   const key = c.req.param("key");
-  await assertCanView(c, key);
+  await assertViewsApp(c, key);
   const { rs, client } = await findApp(c.get("auth0"), key);
   return c.json(toApp(rs, client));
 });
@@ -166,12 +160,23 @@ route.post("/", requirePermission(P.applicationsWrite), async (c) => {
     scopes: [{ value: ACCESS_PERMISSION, description: `Sign in to ${name}` }],
   });
   const client = withClient ? await createClient(c.env, auth0, key, name, fields) : undefined;
-  await audit(c, "application.create", "application", key, { name, client: client?.client_id });
+  // Whoever creates an application owns it, until someone with applications:write names another owner.
+  const caller = c.get("caller");
+  const ownerId = caller.service ? null : caller.sub;
+  if (ownerId)
+    await c
+      .get("db")
+      .insert(applicationOwners)
+      .values({ appKey: key, userId: ownerId })
+      .onConflictDoUpdate({ target: applicationOwners.appKey, set: { userId: ownerId } });
+  await audit(c, "application.create", "application", key, { name, client: client?.client_id, owner: ownerId });
   return c.json(toApp(rs, client), 201);
 });
 
-route.patch("/:key", requirePermission(P.applicationsWrite), async (c) => {
+/** Edits the application. For applications:write and for its owner; the owner is changed with PUT /:key/owner. */
+route.patch("/:key", async (c) => {
   const key = c.req.param("key");
+  await assertManagesApp(c, key);
   const b = await jsonBody(c);
   const auth0 = c.get("auth0");
   const { rs, client } = await findApp(auth0, key);
@@ -205,19 +210,35 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
   // Deleting the API also removes its permissions from every role; whoever
   // could open the app loses it from app_metadata.apps on reconcile.
   const db = c.get("db");
-  const affected = await usersOfRoles(db, await rolesGranting(auth0, rs.identifier));
+  const affected = await usersOfRoles(db, [
+    ...(await rolesGranting(auth0, rs.identifier)),
+    ...(await db.select().from(roleApplications).where(eq(roleApplications.appKey, key))).map((r) => r.roleId),
+  ]);
   if (client) await auth0.call("DELETE", `clients/${client.client_id}`);
   // Its service accounts go too: without the API they could do nothing, and a stray machine
   // credential would come back to life if an application with the same key were made again.
   const serviceAccounts = await serviceAccountIds(auth0, key);
   for (const id of serviceAccounts) await auth0.call("DELETE", `clients/${encodeURIComponent(id)}`);
   await auth0.call("DELETE", `resource-servers/${rs.id}`);
-  // Its owner goes with it: an application made again with the same key starts without one.
+  // Its own roles go with it (they hold nothing else), and so does its owner: an application made
+  // again with the same key starts with neither.
+  const ownRoles = (await db.select().from(roleApplications).where(eq(roleApplications.appKey, key))).map(
+    (r) => r.roleId,
+  );
+  for (const roleId of ownRoles) {
+    await db.batch([
+      db.delete(groupRoles).where(eq(groupRoles.roleId, roleId)),
+      db.delete(userRoles).where(eq(userRoles.roleId, roleId)),
+      db.delete(roleApplications).where(eq(roleApplications.roleId, roleId)),
+    ]);
+    await auth0.call("DELETE", `roles/${roleId}`).catch(() => null); // already gone in Auth0: fine
+  }
   await db.delete(applicationOwners).where(eq(applicationOwners.appKey, key));
   const failed = await reconcileUsers(db, auth0, affected);
   await audit(c, "application.delete", "application", key, {
     reconciled: affected.length,
     failed,
+    roles: ownRoles.length,
     serviceAccounts: serviceAccounts.length,
   });
   return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
@@ -230,8 +251,9 @@ route.get("/:key/activity", requirePermission(P.applicationsRead, P.usersRead), 
   return c.json(client ? toActivity(await auth0.clientLogs(client.client_id)) : []);
 });
 
-route.get("/:key/secret", requirePermission(P.applicationsWrite), async (c) => {
+route.get("/:key/secret", async (c) => {
   const key = c.req.param("key");
+  await assertManagesApp(c, key);
   const { client } = await findApp(c.get("auth0"), key);
   if (!client) return bad("This application has no sign-in client");
   const full = await c
@@ -242,8 +264,9 @@ route.get("/:key/secret", requirePermission(P.applicationsWrite), async (c) => {
 });
 
 // --- permissions ---
-route.post("/:key/permissions", requirePermission(P.applicationsWrite), async (c) => {
+route.post("/:key/permissions", async (c) => {
   const key = c.req.param("key");
+  await assertManagesApp(c, key);
   const b = await jsonBody(c);
   const value = str(b, "value", { required: true, pattern: PERMISSION_VALUE }) as string;
   const description = str(b, "description", { max: 140 }) ?? value;
@@ -256,8 +279,9 @@ route.post("/:key/permissions", requirePermission(P.applicationsWrite), async (c
   return c.json({ value, description }, 201);
 });
 
-route.delete("/:key/permissions/:value", requirePermission(P.applicationsWrite), async (c) => {
+route.delete("/:key/permissions/:value", async (c) => {
   const key = c.req.param("key");
+  await assertManagesApp(c, key);
   const value = c.req.param("value");
   if (value === ACCESS_PERMISSION) bad("The built-in access permission cannot be deleted");
   if (key === PORTAL_APP && PORTAL_PERMISSIONS.some((p) => p.value === value))
@@ -273,33 +297,97 @@ route.delete("/:key/permissions/:value", requirePermission(P.applicationsWrite),
   return c.body(null, 204);
 });
 
-// --- owner and roles ---
-// A role belongs to the application its permissions come from; the application's owner gives its
-// roles to groups and users and takes them away (src/api/grants.ts).
+// --- the application's roles ---
+// A role made here belongs to the application and holds its permissions only. Everything below is
+// for applications:write and for the application's owner, who needs no roles:* permission for it
+// (src/api/grants.ts). A role is always checked to belong to the application in the path, so an
+// owner never reaches another application's roles.
 
-/** The application's roles. `shared` marks a role that also holds permissions of another application. */
+/** 404 unless the role belongs to this application. */
+async function assertRoleOfApp(c: Context<AppEnv>, key: string, roleId: string) {
+  if ((await roleAppKey(c, roleId)) !== key)
+    throw new HTTPException(404, { message: `That role does not belong to application ${key}` });
+}
+
 route.get("/:key/roles", async (c) => {
   const key = c.req.param("key");
-  // Role names are for roles:read; the owner sees the roles of the application they own.
-  if (!can(c.get("caller"), P.rolesRead) || !can(c.get("caller"), P.applicationsRead)) {
-    if (!(await ownedAppKeys(c)).includes(key))
-      throw new HTTPException(403, { message: "Missing permission: roles:read" });
-  }
+  await assertViewsApp(c, key);
   const auth0 = c.get("auth0");
-  const { rs } = await findApp(auth0, key);
-  const out: { id: string; name: string; description: string; shared: boolean }[] = [];
-  for (const r of await auth0.roles()) {
-    const audiences = roleAudiences(await auth0.rolePermissions(r.id));
-    if (audiences.includes(rs.identifier))
-      out.push({ id: r.id, name: r.name, description: r.description ?? "", shared: audiences.length > 1 });
-  }
-  return c.json(out.sort((a, b) => a.name.localeCompare(b.name)));
+  await findApp(auth0, key);
+  const ids = new Set(
+    (await c.get("db").select().from(roleApplications).where(eq(roleApplications.appKey, key))).map((r) => r.roleId),
+  );
+  return c.json(
+    (await auth0.roles())
+      .filter((r) => ids.has(r.id))
+      .map((r) => ({ id: r.id, name: r.name, description: r.description ?? "" }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
 });
+
+/** Body: { name, description?, permissions? } (this application's permissions). */
+route.post("/:key/roles", async (c) => {
+  const key = c.req.param("key");
+  await assertManagesApp(c, key);
+  return c.json(await createRole(c, await jsonBody(c), key), 201);
+});
+
+route.get("/:key/roles/:roleId", async (c) => {
+  const key = c.req.param("key");
+  const roleId = c.req.param("roleId");
+  await assertViewsApp(c, key);
+  await assertRoleOfApp(c, key, roleId);
+  const manages = await managesApp(c, key);
+  return c.json(await roleDetail(c, roleId, { canEdit: manages, canGrant: manages }));
+});
+
+route.patch("/:key/roles/:roleId", async (c) => {
+  const key = c.req.param("key");
+  const roleId = c.req.param("roleId");
+  await assertManagesApp(c, key);
+  await assertRoleOfApp(c, key, roleId);
+  return c.json(await updateRole(c, roleId, await jsonBody(c), { rescope: false }));
+});
+
+route.delete("/:key/roles/:roleId", async (c) => {
+  const key = c.req.param("key");
+  const roleId = c.req.param("roleId");
+  await assertManagesApp(c, key);
+  await assertRoleOfApp(c, key, roleId);
+  const failed = await deleteRole(c, roleId);
+  return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
+});
+
+/** Gives the role to one group or one person (role-ops.assignRole). */
+route.post("/:key/roles/:roleId/assignments", async (c) => {
+  const key = c.req.param("key");
+  const roleId = c.req.param("roleId");
+  await assertManagesApp(c, key);
+  await assertRoleOfApp(c, key, roleId);
+  return c.json(await assignRole(c, roleId), 201);
+});
+
+route.delete("/:key/roles/:roleId/assignments", async (c) => {
+  const key = c.req.param("key");
+  const roleId = c.req.param("roleId");
+  await assertManagesApp(c, key);
+  await assertRoleOfApp(c, key, roleId);
+  const failed = await unassignRole(c, roleId);
+  return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
+});
+
+/** Every group's id and name, for choosing the group to give one of the application's roles to. */
+route.get("/:key/assignable-groups", async (c) => {
+  await assertManagesApp(c, c.req.param("key"));
+  return c.json(await groupNames(c.get("db")));
+});
+
+// --- owner ---
 
 /** The application's owner, or null. */
 route.get("/:key/owner", async (c) => {
   const key = c.req.param("key");
-  await assertCanView(c, key);
+  await assertViewsApp(c, key);
   const auth0 = c.get("auth0");
   await findApp(auth0, key);
   const row = await c.get("db").query.applicationOwners.findFirst({ where: eq(applicationOwners.appKey, key) });
@@ -314,11 +402,8 @@ route.get("/:key/owner", async (c) => {
   });
 });
 
-/**
- * Naming the owner hands out the right to give this application's roles, so it needs what the right
- * itself needs (roles:assign) on top of applications:write, as service accounts do.
- */
-const manageOwner = requirePermission(P.applicationsWrite, P.rolesAssign);
+/** The owner is named and changed with applications:write; an owner cannot give their application away. */
+const manageOwner = requirePermission(P.applicationsWrite);
 
 /**
  * Makes the person with this (verified) email the owner, in place of the current one: an
@@ -329,7 +414,7 @@ route.put("/:key/owner", manageOwner, async (c) => {
   const auth0 = c.get("auth0");
   await findApp(auth0, key);
   if (!ownable(c.env, key))
-    bad("The portal's own application has no owner: its roles are given by people with roles:assign");
+    bad("The portal's own application has no owner: it is managed with the portal's permissions");
   const email = (str(await jsonBody(c), "email", { required: true, max: 254 }) as string).toLowerCase();
   const found = (await auth0.usersByEmail(email)).filter((u) => u.email_verified);
   if (!found.length) bad(`No account with the verified email ${email}. They need to sign in once first.`);

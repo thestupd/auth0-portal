@@ -19,6 +19,7 @@ import { Route as RolesIndexRouteImport } from './routes/roles.index'
 import { Route as RolesRoleIdRouteImport } from './routes/roles.$roleId'
 import { Route as UsersIndexRouteImport } from './routes/users.index'
 import { Route as UsersUserIdRouteImport } from './routes/users.$userId'
+import { Route as ApplicationsAppKeyRolesRoleIdRouteImport } from './routes/applications.$appKey_.roles.$roleId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -70,6 +71,12 @@ const UsersUserIdRoute = UsersUserIdRouteImport.update({
   path: '/users/$userId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApplicationsAppKeyRolesRoleIdRoute =
+  ApplicationsAppKeyRolesRoleIdRouteImport.update({
+    id: '/applications/$appKey_/roles/$roleId',
+    path: '/applications/$appKey/roles/$roleId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -82,6 +89,7 @@ export interface FileRoutesByFullPath {
   '/groups/': typeof GroupsIndexRoute
   '/roles/': typeof RolesIndexRoute
   '/users/': typeof UsersIndexRoute
+  '/applications/$appKey/roles/$roleId': typeof ApplicationsAppKeyRolesRoleIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -94,6 +102,7 @@ export interface FileRoutesByTo {
   '/groups': typeof GroupsIndexRoute
   '/roles': typeof RolesIndexRoute
   '/users': typeof UsersIndexRoute
+  '/applications/$appKey/roles/$roleId': typeof ApplicationsAppKeyRolesRoleIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -107,6 +116,7 @@ export interface FileRoutesById {
   '/groups/': typeof GroupsIndexRoute
   '/roles/': typeof RolesIndexRoute
   '/users/': typeof UsersIndexRoute
+  '/applications/$appKey_/roles/$roleId': typeof ApplicationsAppKeyRolesRoleIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -121,6 +131,7 @@ export interface FileRouteTypes {
     | '/groups/'
     | '/roles/'
     | '/users/'
+    | '/applications/$appKey/roles/$roleId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -133,6 +144,7 @@ export interface FileRouteTypes {
     | '/groups'
     | '/roles'
     | '/users'
+    | '/applications/$appKey/roles/$roleId'
   id:
     | '__root__'
     | '/'
@@ -145,6 +157,7 @@ export interface FileRouteTypes {
     | '/groups/'
     | '/roles/'
     | '/users/'
+    | '/applications/$appKey_/roles/$roleId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -158,6 +171,7 @@ export interface RootRouteChildren {
   GroupsIndexRoute: typeof GroupsIndexRoute
   RolesIndexRoute: typeof RolesIndexRoute
   UsersIndexRoute: typeof UsersIndexRoute
+  ApplicationsAppKeyRolesRoleIdRoute: typeof ApplicationsAppKeyRolesRoleIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -232,6 +246,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UsersUserIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/applications/$appKey_/roles/$roleId': {
+      id: '/applications/$appKey_/roles/$roleId'
+      path: '/applications/$appKey/roles/$roleId'
+      fullPath: '/applications/$appKey/roles/$roleId'
+      preLoaderRoute: typeof ApplicationsAppKeyRolesRoleIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -246,6 +267,7 @@ const rootRouteChildren: RootRouteChildren = {
   GroupsIndexRoute: GroupsIndexRoute,
   RolesIndexRoute: RolesIndexRoute,
   UsersIndexRoute: UsersIndexRoute,
+  ApplicationsAppKeyRolesRoleIdRoute: ApplicationsAppKeyRolesRoleIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

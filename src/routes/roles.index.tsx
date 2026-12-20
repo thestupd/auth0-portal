@@ -15,12 +15,12 @@ import {
   Td,
 } from "@/components/ui";
 import { type RoleSummary, useAction, useGet } from "@/lib/api";
-import { Guard, givesRoles, hasPermission, useCan } from "@/lib/me";
+import { Guard, hasPermission, useCan } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/roles/")({
   component: () => (
-    <Guard allowed={(me) => hasPermission(P.rolesRead)(me) || givesRoles(me)}>
+    <Guard allowed={hasPermission(P.rolesRead)}>
       <Roles />
     </Guard>
   ),
@@ -48,7 +48,7 @@ function Roles() {
   return (
     <Page
       title="Roles"
-      description="A role is a named set of one application's permissions. The application's owner gives it to groups, or to users directly."
+      description="A role is a named set of permissions. An application's own roles are managed by its owner; combination roles can mix applications. Give roles to groups, or to users directly."
       actions={newButton}
     >
       <Card flush>
@@ -59,7 +59,7 @@ function Roles() {
         )}
         <ErrorNote error={error} />
         <Table
-          head={["Role", "Groups", "Direct users"]}
+          head={["Role", "Application", "Groups", "Direct users"]}
           loading={isLoading}
           empty={
             <EmptyState
@@ -81,6 +81,13 @@ function Roles() {
                   {r.name}
                 </Link>
                 {r.description && <div className="text-xs text-slate-500">{r.description}</div>}
+              </Td>
+              <Td className="text-slate-600">
+                {r.app ? (
+                  <span className="font-mono text-xs">{r.app}</span>
+                ) : (
+                  <span className="text-slate-400">Combination</span>
+                )}
               </Td>
               <Td className="text-slate-600">{r.groups}</Td>
               <Td className="text-slate-600">{r.directUsers}</Td>

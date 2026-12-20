@@ -228,33 +228,23 @@ export function ownerChangeProblem(input: {
 
 // --- roles and the application they belong to ---
 
-/** The applications (API identifiers) a role belongs to: those its permissions come from. */
+/** The applications (API identifiers) a set of role permissions comes from. */
 export function roleAudiences(perms: readonly { resource_server_identifier: string }[]): string[] {
   return [...new Set(perms.map((p) => p.resource_server_identifier))].sort();
 }
 
 /**
- * Why an application owner (without roles:assign) may not give or take away a role, or null when
- * they may: the role must belong to applications they own, every one of them. A role without
- * permissions belongs to no application. Reads as the end of "Role X ...".
+ * Why these permissions may not go into a role that belongs to the application `audience`, or null
+ * when they may: an application role holds its own application's permissions only. (A role that
+ * belongs to no application is a combination role and may hold any.)
  */
-export function ownerRoleProblem(audiences: readonly string[], owned: ReadonlySet<string>): string | null {
-  if (!audiences.length) return "has no permissions yet, so it belongs to no application";
-  const others = audiences.filter((a) => !owned.has(a));
-  return others.length ? `belongs to an application you do not own (${others.join(", ")})` : null;
-}
-
-/**
- * A role belongs to one application, so its permissions may not come from several. `kept` are the
- * applications of the permissions the role keeps, `added` those of the permissions being added.
- * Roles that already mix applications (made before this rule) keep working, can get more
- * permissions of the applications they have and can be narrowed, but never reach a new application.
- */
-export function roleAppProblem(kept: readonly string[], added: readonly string[]): string | null {
-  const home = new Set(kept);
-  const fresh = [...new Set(added)].filter((a) => !home.has(a));
-  if (!fresh.length || (home.size === 0 && fresh.length === 1)) return null;
-  return "A role belongs to one application: its permissions cannot come from several. Make a role for each application and give a group both.";
+export function scopedRoleProblem(
+  audience: string,
+  perms: readonly { resource_server_identifier: string }[],
+): string | null {
+  return roleAudiences(perms).some((a) => a !== audience)
+    ? "An application role can only hold permissions of its own application"
+    : null;
 }
 
 /** A sign-in or launch URL: https, or http on this machine (local development). */

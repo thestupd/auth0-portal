@@ -6,8 +6,8 @@ permissions and service accounts, on Cloudflare Workers.
 > An independent open-source project, not affiliated with or endorsed by Okta or Auth0. Auth0 is a
 > trademark of Okta, Inc.
 
-- **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; a role bundles one
-  application's permissions, and the application's owner gives it to groups and users.
+- **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; an application's owner
+  manages the application, its roles and who gets them.
 - **Per-application sign-in gate.** A login action lets people into an app only if they hold its `access` permission.
 - **Access lifecycle**: invites by email, end dates on memberships and roles, offboarding, a nightly drift sync.
 - **Service accounts**: machine clients with chosen permissions on any application's API, including the portal's own.
@@ -48,9 +48,9 @@ The rest of this README covers the other way to run it: from a checkout, configu
 | Concept         | Lives in                                         | Notes                                                                             |
 | --------------- | ------------------------------------------------ | --------------------------------------------------------------------------------- |
 | Application     | Auth0 API `api://{key}` (+ optional OIDC client) | Has permissions. Every app has `access`, which allows signing in.                 |
-| App owner       | D1                                               | One person per application, who gives its roles to groups and users.              |
+| App owner       | D1                                               | One person per application, who manages it, its roles and who gets them.          |
 | Permission      | Scope on the application's Auth0 API             | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
-| Role            | Auth0 role                                       | A named set of one application's permissions: it belongs to that application.     |
+| Role            | Auth0 role (+ its application in D1)             | A named set of permissions: an application's own role, or a combination role.     |
 | Group           | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
 | User            | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
 | Service account | Auth0 machine client + client grant              | Calls one application's API with the client-credentials grant. See below.         |
@@ -71,24 +71,27 @@ Portal permissions (on `api://iam-portal`): `users:read|write`, `groups:read|wri
 `applications:read|write`, `audit:read`. The **IAM Administrator** role holds all of them. Group owners manage their own
 group's members without any permission, and never its roles.
 
-**Who gives roles.** A role belongs to the application its permissions come from, so giving it to a group or a
-user, and taking it away, is for:
+**Application owners.** An application has one owner (a person can own several applications): whoever created
+it, until someone with `applications:write` names another on the application page. Without any portal permission
+the owner does on their application what `applications:write` does on every one:
 
-- people with `roles:assign`: any role;
-- the application's **owner**: that application's roles only. An application has one owner (a person can own
-  several applications), set on the application page by someone with `applications:write` and `roles:assign`.
-  The owner needs no portal permission: they see their application, its roles and who holds them, and give a role
-  to a group or to a person by email. The portal's own application has no owner.
+- edits it (name, launch URL, sign-in client and its secret) and adds or removes its permissions;
+- creates, edits and deletes its roles, and gives them to groups and to people by email (optional end date);
+- manages its service accounts.
 
-A role's permissions come from one application; adding another application's permission to it is refused. Roles
-that mixed applications before this rule keep working, but their owner is nobody: only `roles:assign` gives them
-(or one person owning every application involved). A role without permissions belongs to no application yet.
+Only `applications:write` deletes an application or changes its owner. The portal's own application has no owner.
+
+**Roles.** A role made under an application belongs to it and holds that application's permissions only; it is
+deleted with the application. Any other role is a _combination role_: it can mix applications and the portal's own
+permissions, is managed with `roles:write` and given with `roles:assign`. Someone with `roles:write` can move a
+role into an application (Roles > Edit) once all its permissions are that application's; roles that existed
+before this are combination roles until then.
 
 Nobody passes on portal permissions they do not hold (`src/api/grants.ts`): granting a role, adding a permission to
 a role, giving a group roles, and adding someone to a group (or extending their end date) are refused when the
 role or group gives portal permissions the person doing it lacks. So `roles:write`, `roles:assign`, `groups:write`
 and group ownership never add up to administrator; administrators are unaffected. Other applications' permissions
-are not limited this way: `roles:assign` can grant any role for them, and an owner any role of their application.
+are not limited this way: `roles:assign` can grant any role for them, and an owner the roles of their application.
 
 Group owners cannot change their own membership (for example lift their own end date), cannot give access that
 lasts longer than their own, and lose owner rights the moment their own membership ends.
@@ -111,7 +114,7 @@ once), rotate the secret, or delete it.
 - **The portal is an application too.** A service account of `iam-portal` calls `/api` with its portal permissions,
   e.g. a CI job that adds people to groups. The audit log records it as `<name> (service account)`.
 - Creating, editing and rotating need `applications:write` **and** `roles:assign` (giving an account permissions is
-  like granting a role). A portal service account can only be given portal permissions its creator holds, and rotating
+  like granting a role), or being the application's owner. A portal service account can only be given portal permissions its creator holds, and rotating
   its secret needs them too. Deleting needs `applications:write`.
 - Deleting an application deletes its service accounts; deleting a permission removes it from every client grant.
 - The Management client needs `create|read|update|delete:clients`, `update:client_keys` and

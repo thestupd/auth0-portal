@@ -53,8 +53,10 @@ export function ServiceAccounts({ app }: { app: Application }) {
     { success: (_, v) => `Service account ${v.name} deleted` },
   );
 
-  const manage = can(P.applicationsWrite) && can(P.rolesAssign);
-  const canDelete = can(P.applicationsWrite);
+  // The application's owner manages its service accounts too (never the portal's own application).
+  const owner = Boolean(me?.ownedApps.includes(app.key));
+  const manage = (can(P.applicationsWrite) && can(P.rolesAssign)) || owner;
+  const canDelete = can(P.applicationsWrite) || owner;
   // A portal service account can only get portal permissions the creator holds (the API enforces it).
   const held = new Set<string>(me?.portalPermissions ?? []);
   const grantable = (value: string) => app.key !== PORTAL_APP || held.has(value);

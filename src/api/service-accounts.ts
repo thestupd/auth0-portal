@@ -13,11 +13,13 @@
  * portal service account can only be given portal permissions its creator holds.
  */
 import type { Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
-import { P, PORTAL_APP } from "../shared/permissions";
+import { P, PORTAL_APP, type PortalPermission } from "../shared/permissions";
 import { audit } from "./audit";
 import type { Auth0, Client, ClientGrant, ResourceServer } from "./auth0";
-import { type AppEnv, requirePermission } from "./context";
+import { type AppEnv, can } from "./context";
+import { ownable, ownedAppKeys } from "./grants";
 import { withheldPortalPermissions } from "./policy";
 import { bad, jsonBody, str, strList } from "./validate";
 
@@ -124,9 +126,24 @@ export function serviceAccountRoutes(
   route: Hono<AppEnv>,
   findApp: (auth0: Auth0, key: string) => Promise<{ rs: ResourceServer }>,
 ) {
-  const manage = requirePermission(P.applicationsWrite, P.rolesAssign);
+  // Giving a machine permissions is like granting a role: applications:write and roles:assign, or
+  // the application's owner, who gives its roles anyway (never for the portal's own application).
+  const allowed = async (c: Context<AppEnv>, ...needed: PortalPermission[]) => {
+    const key = c.req.param("key") as string;
+    const caller = c.get("caller");
+    return needed.every((p) => can(caller, p)) || (ownable(c.env, key) && (await ownedAppKeys(c)).includes(key));
+  };
+  const guard = (...needed: PortalPermission[]) =>
+    createMiddleware<AppEnv>(async (c, next) => {
+      if (!(await allowed(c, ...needed)))
+        throw new HTTPException(403, {
+          message: `You must own this application or hold ${needed.join(" and ")}`,
+        });
+      await next();
+    });
+  const manage = guard(P.applicationsWrite, P.rolesAssign);
 
-  route.get("/:key/service-accounts", requirePermission(P.applicationsRead), async (c) => {
+  route.get("/:key/service-accounts", guard(P.applicationsRead), async (c) => {
     const key = c.req.param("key");
     const auth0 = c.get("auth0");
     const { rs } = await findApp(auth0, key);
@@ -226,7 +243,7 @@ export function serviceAccountRoutes(
     return c.json(credentials(c, clientId, rotated.client_secret, rs.identifier));
   });
 
-  route.delete("/:key/service-accounts/:clientId", requirePermission(P.applicationsWrite), async (c) => {
+  route.delete("/:key/service-accounts/:clientId", guard(P.applicationsWrite), async (c) => {
     const key = c.req.param("key");
     const clientId = c.req.param("clientId");
     const auth0 = c.get("auth0");

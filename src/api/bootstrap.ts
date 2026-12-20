@@ -16,7 +16,7 @@ import { HTTPException } from "hono/http-exception";
 import { auditLog, userRoles } from "../db";
 import type { AppEnv } from "./context";
 import { reconcileUser, usersOfRoles } from "./reconcile";
-import { ADMIN_ROLE } from "./routes/roles";
+import { ADMIN_ROLE } from "./role-ops";
 
 export const CLAIM_ACTION = "bootstrap.claim-admin";
 

@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
 import type { Me } from "@/lib/api";
-import { givesRoles, ownsAnApp, useMe } from "@/lib/me";
+import { ownsAnApp, useMe } from "@/lib/me";
 import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
 import appCss from "../styles.css?url";
@@ -158,7 +158,7 @@ const NAV: NavItem[] = [
     permission: P.groupsRead,
     also: (me) => me.groups.some((g) => g.isOwner),
   },
-  { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead, also: givesRoles },
+  { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead },
   { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead, also: ownsAnApp },
   { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
 ];
