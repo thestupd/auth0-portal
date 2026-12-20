@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/thestupd/auth0-portal/compare/v0.3.0...v0.3.1) (2026-12-20)
+
+
+### Bug fixes
+
+* make the build id unique per build ([#9](https://github.com/thestupd/auth0-portal/issues/9)) ([b9212c4](https://github.com/thestupd/auth0-portal/commit/b9212c4b70de15803557e2899ab657788fcc6116))
+
 ## [0.3.0](https://github.com/thestupd/auth0-portal/compare/v0.2.0...v0.3.0) (2026-12-19)
 
 
