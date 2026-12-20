@@ -5,7 +5,8 @@ import { AppWindow, KeyRound, LayoutGrid, Loader2, LogOut, ScrollText, Users, Us
 import { type ReactNode, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
-import { useMe } from "@/lib/me";
+import type { Me } from "@/lib/api";
+import { givesRoles, ownsAnApp, useMe } from "@/lib/me";
 import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
 import appCss from "../styles.css?url";
@@ -139,13 +140,26 @@ function Shell() {
   );
 }
 
-type NavItem = { to: string; label: string; icon: ReactNode; permission?: PortalPermission; ownerOk?: boolean };
+/** `also`: who sees the item without the permission (group owners, application owners). */
+type NavItem = {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  permission?: PortalPermission;
+  also?: (me: Me) => boolean;
+};
 const NAV: NavItem[] = [
   { to: "/", label: "My apps", icon: <LayoutGrid /> },
   { to: "/users", label: "Users", icon: <Users />, permission: P.usersRead },
-  { to: "/groups", label: "Groups", icon: <UsersRound />, permission: P.groupsRead, ownerOk: true },
-  { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead },
-  { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead },
+  {
+    to: "/groups",
+    label: "Groups",
+    icon: <UsersRound />,
+    permission: P.groupsRead,
+    also: (me) => me.groups.some((g) => g.isOwner),
+  },
+  { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead, also: givesRoles },
+  { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead, also: ownsAnApp },
   { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
 ];
 
@@ -153,8 +167,7 @@ function Sidebar() {
   const { logout } = useAuth0();
   const { data: me } = useMe();
   const items = NAV.filter(
-    (n) =>
-      !n.permission || me?.portalPermissions.includes(n.permission) || (n.ownerOk && me?.groups.some((g) => g.isOwner)),
+    (n) => !n.permission || me?.portalPermissions.includes(n.permission) || (me && n.also?.(me)),
   );
   const link = (n: NavItem, compact = false) => (
     <Link

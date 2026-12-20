@@ -8,7 +8,7 @@
  */
 import { and, count, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
-import { type Db, getDb, groupMembers, invites, userRoles } from "../db";
+import { applicationOwners, type Db, getDb, groupMembers, invites, userRoles } from "../db";
 import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
 import { adoptLinkedId } from "./linking";
@@ -118,7 +118,9 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
     db
       .select({ userId: groupMembers.userId })
       .from(groupMembers)
-      .union(db.select({ userId: userRoles.userId }).from(userRoles)),
+      .union(db.select({ userId: userRoles.userId }).from(userRoles))
+      // Owners too, so an owner's id that was linked into another account is adopted below.
+      .union(db.select({ userId: applicationOwners.userId }).from(applicationOwners)),
   ]);
   const ids = new Set(d1Users.map((u) => u.userId));
   // Bulk reads: current roles once per role, metadata 50 users per search call.

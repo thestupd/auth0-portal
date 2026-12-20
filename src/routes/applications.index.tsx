@@ -3,12 +3,12 @@ import { AppWindow, Plus } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, FormDialog, Input, Page, Table, Td } from "@/components/ui";
 import { type Application, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import { Guard, hasPermission, ownsAnApp, useCan } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/applications/")({
   component: () => (
-    <Guard allowed={hasPermission(P.applicationsRead)}>
+    <Guard allowed={(me) => hasPermission(P.applicationsRead)(me) || ownsAnApp(me)}>
       <Applications />
     </Guard>
   ),

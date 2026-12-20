@@ -77,6 +77,9 @@ function GroupPage() {
   });
   const remove = useAction((api) => api(path, { method: "DELETE" }), { success: "Group deleted" });
 
+  /** The group's roles that are not among those the viewer may give. */
+  const hidden = (g?.roles ?? []).filter((r) => !roles.data?.some((x) => x.id === r.id));
+
   if (isLoading) return <PageSkeleton />;
   if (!g)
     return (
@@ -126,7 +129,7 @@ function GroupPage() {
         <Card
           flush
           title={`Members · ${g.members.length}`}
-          description="Owners can add and remove members and set end dates, but not change the group's roles."
+          description="Owners can add and remove members and set end dates, but not change the group's roles: those are given by each application's owner."
           actions={
             g.canManageMembers && (
               <Button size="sm" icon={<UserPlus className="h-3.5 w-3.5" />} onClick={() => setAdding(true)}>
@@ -257,7 +260,19 @@ function GroupPage() {
               onChange={setRoleIds}
               emptyText="No roles exist yet."
             />
-          ) : g.roles.length ? (
+          ) : null}
+          {g.canAssignRoles && roles.data && hidden.length > 0 && (
+            // An application owner chooses among their application's roles; the rest stay as they are.
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <p className="mb-1.5 text-xs font-medium text-slate-500">Roles of other applications</p>
+              <div className="flex flex-wrap gap-1.5">
+                {hidden.map((r) => (
+                  <Badge key={r.id}>{r.name}</Badge>
+                ))}
+              </div>
+            </div>
+          )}
+          {g.canAssignRoles ? null : g.roles.length ? (
             <div className="flex flex-wrap gap-1.5">
               {g.roles.map((r) => (
                 <Badge key={r.id}>{r.name}</Badge>

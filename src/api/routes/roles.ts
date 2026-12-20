@@ -1,13 +1,22 @@
-import { asc, count, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { and, asc, count, eq } from "drizzle-orm";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { groupRoles, groups, userRoles } from "../../db";
 import { P, PORTAL_APP, ROLE_NAME } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { Auth0, RolePermission } from "../auth0";
-import { type AppEnv, requirePermission } from "../context";
-import { assertMayPassOn } from "../grants";
-import { reconcileUsers, usersOfRoles } from "../reconcile";
+import { type AppEnv, can, requirePermission } from "../context";
+import {
+  type Assigner,
+  appKeyOf,
+  assertMayAssign,
+  assertMayGrantRoles,
+  assertMayPassOn,
+  assignerOf,
+  assignProblem,
+} from "../grants";
+import { parseExpiry, roleAppProblem, roleAudiences } from "../policy";
+import { groupMemberIds, reconcileUser, reconcileUsers, usersOfRoles } from "../reconcile";
 import { bad, jsonBody, str } from "../validate";
 import { listApplications } from "./applications";
 
@@ -33,10 +42,39 @@ const key = (p: RolePermission) => `${p.resource_server_identifier} ${p.permissi
 
 const route = new Hono<AppEnv>();
 
-route.get("/", requirePermission(P.rolesRead), async (c) => {
+/** The caller as someone who assigns roles, or null for anyone else (grants.assignerOf, without the 403). */
+const assignerOrNull = (c: Context<AppEnv>): Promise<Assigner | null> =>
+  assignerOf(c).catch((e) => {
+    if (e instanceof HTTPException && e.status === 403) return null;
+    throw e;
+  });
+
+/** An existing role, as the one being given or taken away; 404 for an unknown id. */
+async function roleToAssign(c: Context<AppEnv>, id: string) {
+  const assigner = await assignerOf(c);
+  const role = (await c.get("auth0").roles()).find((r) => r.id === id);
+  if (!role) throw new HTTPException(404, { message: "Role not found" });
+  await assertMayAssign(c, assigner, [id]);
+  return role;
+}
+
+/**
+ * All roles for roles:read and roles:assign. An application owner without them sees the roles of
+ * their applications: the ones they can give.
+ */
+route.get("/", async (c) => {
   const db = c.get("db");
+  const auth0 = c.get("auth0");
+  const assigner = can(c.get("caller"), P.rolesRead) ? ({ all: true } as const) : await assignerOf(c);
+  const mine = async (id: string) => assignProblem(assigner, await auth0.rolePermissions(id)) === null;
   const [roles, [byGroup, byUser]] = await Promise.all([
-    c.get("auth0").roles(),
+    (async () => {
+      const all = await auth0.roles();
+      if (assigner.all) return all;
+      const out = [];
+      for (const r of all) if (await mine(r.id)) out.push(r);
+      return out;
+    })(),
     db.batch([
       db.select({ roleId: groupRoles.roleId, n: count() }).from(groupRoles).groupBy(groupRoles.roleId),
       db.select({ roleId: userRoles.roleId, n: count() }).from(userRoles).groupBy(userRoles.roleId),
@@ -64,10 +102,16 @@ route.get("/catalog", requirePermission(P.rolesRead), async (c) =>
   ),
 );
 
-route.get("/:id", requirePermission(P.rolesRead), async (c) => {
+route.get("/:id", async (c) => {
   const id = c.req.param("id");
   const auth0 = c.get("auth0");
   const db = c.get("db");
+  // Readable with roles:read, and by whoever may give this role (roles:assign, its application's owner).
+  const assigner = await assignerOrNull(c);
+  const canGrant =
+    assigner !== null && assignProblem(assigner, await auth0.rolePermissions(id).catch(() => [])) === null;
+  if (!can(c.get("caller"), P.rolesRead) && !canGrant)
+    throw new HTTPException(403, { message: "Missing permission: roles:read" });
   const [role, perms, [withRole, direct]] = await Promise.all([
     auth0.role(id),
     auth0.rolePermissions(id),
@@ -78,7 +122,10 @@ route.get("/:id", requirePermission(P.rolesRead), async (c) => {
         .innerJoin(groupRoles, eq(groupRoles.groupId, groups.id))
         .where(eq(groupRoles.roleId, id))
         .orderBy(asc(groups.name)),
-      db.select({ userId: userRoles.userId }).from(userRoles).where(eq(userRoles.roleId, id)),
+      db
+        .select({ userId: userRoles.userId, expiresAt: userRoles.expiresAt })
+        .from(userRoles)
+        .where(eq(userRoles.roleId, id)),
     ]),
   ]);
   const people = await auth0.usersById(direct.map((r) => r.userId));
@@ -86,13 +133,17 @@ route.get("/:id", requirePermission(P.rolesRead), async (c) => {
     id: role.id,
     name: role.name,
     description: role.description ?? "",
+    /** The application the role belongs to (several only for roles that mixed them before that was refused). */
+    apps: roleAudiences(perms).map(appKeyOf),
+    canGrant,
     permissions: perms.map((p) => ({
       app: p.resource_server_identifier.replace(/^api:\/\//, ""),
       value: p.permission_name,
     })),
     groups: withRole,
-    directUsers: direct.map(({ userId }) => ({
+    directUsers: direct.map(({ userId, expiresAt }) => ({
       userId,
+      expiresAt,
       email: people.get(userId)?.email ?? null,
       name: people.get(userId)?.name ?? null,
     })),
@@ -105,6 +156,8 @@ route.post("/", requirePermission(P.rolesWrite), async (c) => {
   const description = str(b, "description", { max: 140 }) ?? "";
   const auth0 = c.get("auth0");
   const permissions = await parsePermissions(auth0, b.permissions ?? []);
+  const mixed = roleAppProblem([], roleAudiences(permissions));
+  if (mixed) bad(mixed);
   assertMayPassOn(c, permissions, "This role");
   if ((await auth0.roles()).some((r) => r.name.toLowerCase() === name.toLowerCase()))
     bad(`Role ${name} already exists`);
@@ -149,6 +202,8 @@ route.patch("/:id", requirePermission(P.rolesWrite), async (c) => {
     if (role.name === ADMIN_ROLE && remove.some((p) => p.resource_server_identifier === `api://${PORTAL_APP}`)) {
       bad(`${ADMIN_ROLE} must keep every portal permission`);
     }
+    const mixed = roleAppProblem(roleAudiences(have.filter((p) => wantKeys.has(key(p)))), roleAudiences(add));
+    if (mixed) bad(mixed);
     assertMayPassOn(c, add, "Adding these permissions");
     if (add.length) await auth0.call("POST", `roles/${id}/permissions`, { permissions: add });
     if (remove.length) await auth0.call("DELETE", `roles/${id}/permissions`, { permissions: remove });
@@ -180,6 +235,95 @@ route.delete("/:id", requirePermission(P.rolesWrite), async (c) => {
   const failed = await reconcileUsers(db, auth0, affected);
   await audit(c, "role.delete", "role", id, { name: role.name, reconciled: affected.length });
   return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
+});
+
+// --- giving a role to one group or one user ---
+// For roles:assign and for the owner of the role's application. Unlike PUT /groups/:id/roles and
+// PUT /users/:id/roles these need no view of the group's or user's other roles.
+
+route.put("/:id/groups/:groupId", async (c) => {
+  const id = c.req.param("id");
+  const groupId = c.req.param("groupId");
+  await roleToAssign(c, id);
+  const db = c.get("db");
+  if (!(await db.query.groups.findFirst({ columns: { id: true }, where: eq(groups.id, groupId) })))
+    throw new HTTPException(404, { message: "Group not found" });
+  await assertMayGrantRoles(c, [id]);
+  const added = await db
+    .insert(groupRoles)
+    .values({ groupId, roleId: id })
+    .onConflictDoNothing()
+    .returning({ roleId: groupRoles.roleId });
+  if (!added.length) return c.json({ ok: true, failed: [] });
+  const failed = await reconcileUsers(db, c.get("auth0"), await groupMemberIds(db, groupId));
+  await audit(c, "group.roles.set", "group", groupId, { added: [id], removed: [] });
+  return c.json({ ok: true, failed });
+});
+
+route.delete("/:id/groups/:groupId", async (c) => {
+  const id = c.req.param("id");
+  const groupId = c.req.param("groupId");
+  await assertMayAssign(c, await assignerOf(c), [id]);
+  const db = c.get("db");
+  const removed = await db
+    .delete(groupRoles)
+    .where(and(eq(groupRoles.groupId, groupId), eq(groupRoles.roleId, id)))
+    .returning({ roleId: groupRoles.roleId });
+  if (!removed.length) throw new HTTPException(404, { message: "That group does not have this role" });
+  const failed = await reconcileUsers(db, c.get("auth0"), await groupMemberIds(db, groupId));
+  await audit(c, "group.roles.set", "group", groupId, { added: [], removed: [id] });
+  return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
+});
+
+/**
+ * Gives the role directly to the person with this email, optionally until an end date (giving it
+ * again changes the end date). Body: { email: string, expiresAt?: "2027-01-31" | ISO date-time | null }.
+ */
+route.post("/:id/users", async (c) => {
+  const id = c.req.param("id");
+  await roleToAssign(c, id);
+  const b = await jsonBody(c);
+  const email = (str(b, "email", { required: true, max: 254 }) as string).toLowerCase();
+  let expiresAt: string | null;
+  try {
+    expiresAt = parseExpiry(b.expiresAt);
+  } catch (e) {
+    return bad(`End date ${(e as Error).message}`);
+  }
+  await assertMayGrantRoles(c, [id]);
+  const auth0 = c.get("auth0");
+  const db = c.get("db");
+  // Only accounts that proved they own the email, as for group members.
+  const found = (await auth0.usersByEmail(email)).filter((u) => u.email_verified);
+  if (!found.length) bad(`No account with the verified email ${email}. They need to sign in once first.`);
+  for (const u of found) {
+    await db
+      .insert(userRoles)
+      .values({ userId: u.user_id, roleId: id, expiresAt })
+      .onConflictDoUpdate({ target: [userRoles.userId, userRoles.roleId], set: { expiresAt } });
+    await reconcileUser(db, auth0, u.user_id);
+    await audit(c, "user.roles.set", "user", u.user_id, {
+      added: [id],
+      removed: [],
+      expires: expiresAt ? { [id]: expiresAt } : {},
+    });
+  }
+  return c.json({ added: found.map((u) => u.user_id) }, 201);
+});
+
+route.delete("/:id/users/:userId", async (c) => {
+  const id = c.req.param("id");
+  const userId = c.req.param("userId");
+  await assertMayAssign(c, await assignerOf(c), [id]);
+  const db = c.get("db");
+  const removed = await db
+    .delete(userRoles)
+    .where(and(eq(userRoles.userId, userId), eq(userRoles.roleId, id)))
+    .returning({ roleId: userRoles.roleId });
+  if (!removed.length) throw new HTTPException(404, { message: "That user does not hold this role directly" });
+  await reconcileUser(db, c.get("auth0"), userId);
+  await audit(c, "user.roles.set", "user", userId, { added: [], removed: [id], expires: {} });
+  return c.body(null, 204);
 });
 
 export default route;

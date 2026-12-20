@@ -6,8 +6,8 @@ permissions and service accounts, on Cloudflare Workers.
 > An independent open-source project, not affiliated with or endorsed by Okta or Auth0. Auth0 is a
 > trademark of Okta, Inc.
 
-- **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; roles bundle
-  permissions from any application.
+- **Groups and roles** on top of Auth0 RBAC. Group owners manage their own members; a role bundles one
+  application's permissions, and the application's owner gives it to groups and users.
 - **Per-application sign-in gate.** A login action lets people into an app only if they hold its `access` permission.
 - **Access lifecycle**: invites by email, end dates on memberships and roles, offboarding, a nightly drift sync.
 - **Service accounts**: machine clients with chosen permissions on any application's API, including the portal's own.
@@ -48,8 +48,9 @@ The rest of this README covers the other way to run it: from a checkout, configu
 | Concept         | Lives in                                         | Notes                                                                             |
 | --------------- | ------------------------------------------------ | --------------------------------------------------------------------------------- |
 | Application     | Auth0 API `api://{key}` (+ optional OIDC client) | Has permissions. Every app has `access`, which allows signing in.                 |
+| App owner       | D1                                               | One person per application, who gives its roles to groups and users.              |
 | Permission      | Scope on the application's Auth0 API             | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
-| Role            | Auth0 role                                       | A named set of permissions from any applications.                                 |
+| Role            | Auth0 role                                       | A named set of one application's permissions: it belongs to that application.     |
 | Group           | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
 | User            | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
 | Service account | Auth0 machine client + client grant              | Calls one application's API with the client-credentials grant. See below.         |
@@ -68,13 +69,26 @@ The portal owns all role assignments: roles granted elsewhere are removed when a
 
 Portal permissions (on `api://iam-portal`): `users:read|write`, `groups:read|write`, `roles:read|write|assign`,
 `applications:read|write`, `audit:read`. The **IAM Administrator** role holds all of them. Group owners manage their own
-group's members without any permission; granting roles needs `roles:assign`.
+group's members without any permission, and never its roles.
+
+**Who gives roles.** A role belongs to the application its permissions come from, so giving it to a group or a
+user, and taking it away, is for:
+
+- people with `roles:assign`: any role;
+- the application's **owner**: that application's roles only. An application has one owner (a person can own
+  several applications), set on the application page by someone with `applications:write` and `roles:assign`.
+  The owner needs no portal permission: they see their application, its roles and who holds them, and give a role
+  to a group or to a person by email. The portal's own application has no owner.
+
+A role's permissions come from one application; adding another application's permission to it is refused. Roles
+that mixed applications before this rule keep working, but their owner is nobody: only `roles:assign` gives them
+(or one person owning every application involved). A role without permissions belongs to no application yet.
 
 Nobody passes on portal permissions they do not hold (`src/api/grants.ts`): granting a role, adding a permission to
 a role, giving a group roles, and adding someone to a group (or extending their end date) are refused when the
 role or group gives portal permissions the person doing it lacks. So `roles:write`, `roles:assign`, `groups:write`
 and group ownership never add up to administrator; administrators are unaffected. Other applications' permissions
-are not limited this way: `roles:assign` can grant any role for them.
+are not limited this way: `roles:assign` can grant any role for them, and an owner any role of their application.
 
 Group owners cannot change their own membership (for example lift their own end date), cannot give access that
 lasts longer than their own, and lose owner rights the moment their own membership ends.
@@ -112,7 +126,7 @@ once), rotate the secret, or delete it.
   so invited people should open the portal first (the denial message says so).
 - **End dates.** Group memberships and direct roles can have `expires_at`. Expired rows grant nothing
   immediately (every reconcile ignores them) and the hourly job deletes them and syncs Auth0.
-- **Offboarding.** `POST /api/users/:id/offboard` removes every membership, direct role and invite,
+- **Offboarding.** `POST /api/users/:id/offboard` removes every membership, direct role, application ownership and invite,
   syncs Auth0, blocks the account and revokes its sessions and refresh tokens. Access tokens it already holds
   stop working when they expire, within 15 minutes. It refuses to offboard yourself or the last administrator.
 - **Drift sync.** Nightly (`40 2 * * *` UTC) and from the Audit page, the portal plans every user it or
@@ -272,8 +286,8 @@ log under your name.
   "<APP_NAME> MCP" client. MCP tokens never outlive the Auth0 token they carry (15 minutes) and refresh for 30 days.
 - Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
   `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
-  `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `list_roles`,
-  `list_applications`, `audit_log`, `run_sync`, and `api_request` for any other route. Users can be
+  `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `give_role`, `take_role`,
+  `list_roles`, `list_applications`, `set_application_owner`, `audit_log`, `run_sync`, and `api_request` for any other route. Users can be
   named by email, groups and roles by name.
 - Code: `src/mcp/remote.ts` (OAuth, consent page, endpoint), `src/mcp/tools.ts` (tools).
   Locally it works at `http://localhost:3000/mcp` under `npm run dev`.
