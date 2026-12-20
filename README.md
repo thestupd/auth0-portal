@@ -323,7 +323,10 @@ Versions follow [Semantic Versioning](https://semver.org) and are cut by
 2. release-please keeps a release PR open that bumps `package.json` and `CHANGELOG.md`.
 3. Merging the release PR tags `vX.Y.Z` and publishes a GitHub release with the changelog.
 
-Releasing does not deploy: a deployment follows `main` (above). To run a fixed version, deploy from its tag.
+A deployment that follows `main` (above) is not affected by releases; to run a fixed version, deploy from its
+tag. A deployment built from `stable` gets each release ([below](#building-from-this-repository-with-workers-builds)).
+The release workflow takes two optional secrets, described in `.github/workflows/release.yml`: `RELEASE_TOKEN`,
+so the release PR runs its checks, and `CLOUDFLARE_DEPLOY_HOOK`, to start the Workers Build of each release.
 Releases are cut only in the upstream repository (`thestupd/auth0-portal`); in a copy used for a deployment the
 release workflow does nothing.
 
@@ -353,6 +356,10 @@ without GitHub Actions: Worker > Settings > Build > Connect, then
 - **Build variables:** your settings from the [configuration table](#configuration) (`D1_DATABASE_ID`,
   `OAUTH_KV_ID`, `PORTAL_HOST`, `AUTH0_*`, `CLAIM_NAMESPACE`, branding). The Management credentials stay Worker
   secrets, which deploys keep.
+
+- **Deploy hook:** Workers Builds does not build when GitHub Actions moves `stable`. Create a deploy hook for
+  `stable` (Settings > Build > Deploy Hooks) and save its URL as the repository secret `CLOUDFLARE_DEPLOY_HOOK`;
+  the release workflow calls it after each release.
 
 There is no bootstrap step: with `CLAIM_NAMESPACE` set, the Worker applies migrations on its first request and
 re-applies its Auth0 setup within the hour after each deploy. Build logs stay in your Cloudflare account.
