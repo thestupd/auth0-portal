@@ -16,6 +16,15 @@ permissions and service accounts, on Cloudflare Workers.
 
 TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzle, Biome. MIT licensed.
 
+## Screenshots
+
+Sample data, not a real organization.
+
+| | |
+| --- | --- |
+| ![My apps: the applications a person can open, with their groups and roles](docs/screenshots/my-apps.png) **My apps**: what each person can open, and why. | ![An application page with its owner, roles, service accounts and recent sign-ins](docs/screenshots/application.png) **Application**: its owner, roles, service accounts and sign-ins. |
+| ![A role of an application: its permissions and the groups and users that hold it](docs/screenshots/role.png) **Role**: the permissions it bundles, and who holds it. | ![A group with its members, owners, an invite and the roles members get](docs/screenshots/group.png) **Group**: members, owners, invites and the roles they get. |
+
 ## Deploy in one click
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/thestupd/auth0-portal)
