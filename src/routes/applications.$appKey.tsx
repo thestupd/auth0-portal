@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Eye, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ServiceAccounts } from "@/components/service-accounts";
@@ -21,17 +21,23 @@ import {
   Textarea,
   useConfirm,
 } from "@/components/ui";
-import { type Application, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import { type Application, type AppOwner, type AppRole, useAction, useGet } from "@/lib/api";
+import { Guard, hasPermission, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/applications/$appKey")({
-  component: () => (
-    <Guard allowed={hasPermission(P.applicationsRead)}>
+  component: Guarded,
+});
+
+/** For applications:read, and for the application's owner. */
+function Guarded() {
+  const { appKey } = Route.useParams();
+  return (
+    <Guard allowed={(me) => hasPermission(P.applicationsRead)(me) || me.ownedApps.includes(appKey)}>
       <AppPage />
     </Guard>
-  ),
-});
+  );
+}
 
 type Form = { name: string; description: string; launchUrl: string; callbacks: string; logoutUrls: string };
 const lines = (s: string) =>
@@ -284,7 +290,11 @@ function AppPage() {
         )
       )}
 
-      <ServiceAccounts app={app} />
+      {!app.builtIn && <Owner path={path} />}
+
+      <AppRoles path={path} appKey={app.key} />
+
+      {can(P.applicationsRead) && <ServiceAccounts app={app} />}
 
       {app.client && can(P.usersRead) && <AppActivity path={path} />}
 
@@ -335,6 +345,135 @@ function AppPage() {
         </Field>
       </FormDialog>
     </Page>
+  );
+}
+
+/** The one person who gives this application's roles to groups and users. */
+function Owner({ path }: { path: string }) {
+  const can = useCan();
+  const confirm = useConfirm();
+  const { data: owner, error, isLoading } = useGet<AppOwner | null>(`${path}/owner`);
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const set = useAction((api, v: string) => api(`${path}/owner`, { method: "PUT", body: { email: v } }), {
+    success: (_, v) => `${v} is now the owner`,
+  });
+  const remove = useAction((api) => api(`${path}/owner`, { method: "DELETE" }), { success: "Owner removed" });
+  // Naming the owner hands out the right to give roles, so it needs both (as the API checks).
+  const manage = can(P.applicationsWrite) && can(P.rolesAssign);
+  const close = () => {
+    setOpen(false);
+    setEmail("");
+  };
+  return (
+    <Card
+      title="Owner"
+      description="The owner gives this application's roles to groups and users, and takes them away. One owner per application."
+      actions={
+        manage && (
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+            {owner ? "Change owner" : "Set owner"}
+          </Button>
+        )
+      }
+    >
+      <ErrorNote error={error} />
+      {owner ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            <span className="font-medium text-slate-900">{owner.name ?? owner.email ?? owner.userId}</span>
+            {owner.name && owner.email && <span className="ml-2 text-slate-500">{owner.email}</span>}
+          </span>
+          {manage && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-red-700"
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: "Remove the owner?",
+                    description:
+                      "Roles they gave stay. Until there is a new owner, only people with roles:assign can give this application's roles.",
+                    confirmLabel: "Remove owner",
+                    danger: true,
+                  })
+                )
+                  remove.mutate();
+              }}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      ) : (
+        !isLoading && (
+          <p className="text-sm text-slate-500">
+            No owner. Only people with the roles:assign permission can give this application's roles.
+          </p>
+        )
+      )}
+
+      <FormDialog
+        open={open}
+        onClose={close}
+        title={owner ? "Change owner" : "Set owner"}
+        description={owner ? "The new owner takes the place of the current one." : undefined}
+        submitLabel="Save"
+        submitting={set.isPending}
+        onSubmit={() => set.mutate(email.trim(), { onSuccess: close })}
+      >
+        <Field label="Email" hint="They must have signed in once with this address.">
+          <Input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="person@example.com"
+            required
+            autoFocus
+          />
+        </Field>
+      </FormDialog>
+    </Card>
+  );
+}
+
+/** The roles that belong to this application; each role's page is where it is given to groups and users. */
+function AppRoles({ path, appKey }: { path: string; appKey: string }) {
+  const can = useCan();
+  const { data: me } = useMe();
+  const visible = (can(P.rolesRead) && can(P.applicationsRead)) || Boolean(me?.ownedApps.includes(appKey));
+  const { data, error, isLoading } = useGet<AppRole[]>(visible ? `${path}/roles` : null);
+  if (!visible) return null;
+  return (
+    <Card
+      flush
+      title={`Roles · ${data?.length ?? 0}`}
+      description="Roles made of this application's permissions. Open a role to give it to a group or a user."
+    >
+      <ErrorNote error={error} />
+      <Table
+        head={["Role", "Description"]}
+        loading={isLoading}
+        empty={<p className="px-5 py-6 text-sm text-slate-500">No role uses this application's permissions yet.</p>}
+      >
+        {data?.map((r) => (
+          <tr key={r.id}>
+            <Td>
+              <Link to="/roles/$roleId" params={{ roleId: r.id }} className="font-medium hover:underline">
+                {r.name}
+              </Link>
+              {r.shared && (
+                <span className="ml-2" title="Also holds permissions of another application">
+                  <Badge tone="amber">Mixed</Badge>
+                </span>
+              )}
+            </Td>
+            <Td className="text-slate-600">{r.description}</Td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
   );
 }
 

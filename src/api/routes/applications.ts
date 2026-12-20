@@ -1,5 +1,7 @@
-import { Hono } from "hono";
+import { eq, sql } from "drizzle-orm";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { applicationOwners } from "../../db";
 import {
   ACCESS_PERMISSION,
   AUDIENCE_PREFIX,
@@ -12,7 +14,9 @@ import {
 } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
-import { type AppEnv, requirePermission } from "../context";
+import { type AppEnv, can, requirePermission } from "../context";
+import { ownable, ownedAppKeys } from "../grants";
+import { roleAudiences } from "../policy";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
 import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
 import { bad, jsonBody, str, urlList } from "../validate";
@@ -113,10 +117,26 @@ async function createClient(env: Env, auth0: Auth0, key: string, name: string, f
 
 const route = new Hono<AppEnv>();
 
-route.get("/", requirePermission(P.applicationsRead), async (c) => c.json(await listApplications(c.get("auth0"))));
+/** An application is readable with applications:read, and by its owner. */
+async function assertCanView(c: Context<AppEnv>, key: string) {
+  if (can(c.get("caller"), P.applicationsRead)) return;
+  if (!(await ownedAppKeys(c)).includes(key))
+    throw new HTTPException(403, { message: "Missing permission: applications:read" });
+}
 
-route.get("/:key", requirePermission(P.applicationsRead), async (c) => {
-  const { rs, client } = await findApp(c.get("auth0"), c.req.param("key"));
+/** Every application with applications:read; without it, the ones the caller owns. */
+route.get("/", async (c) => {
+  const apps = await listApplications(c.get("auth0"));
+  if (can(c.get("caller"), P.applicationsRead)) return c.json(apps);
+  const owned = new Set(await ownedAppKeys(c));
+  if (!owned.size) throw new HTTPException(403, { message: "Missing permission: applications:read" });
+  return c.json(apps.filter((a) => owned.has(a.key)));
+});
+
+route.get("/:key", async (c) => {
+  const key = c.req.param("key");
+  await assertCanView(c, key);
+  const { rs, client } = await findApp(c.get("auth0"), key);
   return c.json(toApp(rs, client));
 });
 
@@ -192,6 +212,8 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
   const serviceAccounts = await serviceAccountIds(auth0, key);
   for (const id of serviceAccounts) await auth0.call("DELETE", `clients/${encodeURIComponent(id)}`);
   await auth0.call("DELETE", `resource-servers/${rs.id}`);
+  // Its owner goes with it: an application made again with the same key starts without one.
+  await db.delete(applicationOwners).where(eq(applicationOwners.appKey, key));
   const failed = await reconcileUsers(db, auth0, affected);
   await audit(c, "application.delete", "application", key, {
     reconciled: affected.length,
@@ -248,6 +270,95 @@ route.delete("/:key/permissions/:value", requirePermission(P.applicationsWrite),
   await dropGrantedPermission(auth0, rs.identifier, value);
   await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes });
   await audit(c, "permission.delete", "application", key, { value });
+  return c.body(null, 204);
+});
+
+// --- owner and roles ---
+// A role belongs to the application its permissions come from; the application's owner gives its
+// roles to groups and users and takes them away (src/api/grants.ts).
+
+/** The application's roles. `shared` marks a role that also holds permissions of another application. */
+route.get("/:key/roles", async (c) => {
+  const key = c.req.param("key");
+  // Role names are for roles:read; the owner sees the roles of the application they own.
+  if (!can(c.get("caller"), P.rolesRead) || !can(c.get("caller"), P.applicationsRead)) {
+    if (!(await ownedAppKeys(c)).includes(key))
+      throw new HTTPException(403, { message: "Missing permission: roles:read" });
+  }
+  const auth0 = c.get("auth0");
+  const { rs } = await findApp(auth0, key);
+  const out: { id: string; name: string; description: string; shared: boolean }[] = [];
+  for (const r of await auth0.roles()) {
+    const audiences = roleAudiences(await auth0.rolePermissions(r.id));
+    if (audiences.includes(rs.identifier))
+      out.push({ id: r.id, name: r.name, description: r.description ?? "", shared: audiences.length > 1 });
+  }
+  return c.json(out.sort((a, b) => a.name.localeCompare(b.name)));
+});
+
+/** The application's owner, or null. */
+route.get("/:key/owner", async (c) => {
+  const key = c.req.param("key");
+  await assertCanView(c, key);
+  const auth0 = c.get("auth0");
+  await findApp(auth0, key);
+  const row = await c.get("db").query.applicationOwners.findFirst({ where: eq(applicationOwners.appKey, key) });
+  if (!row) return c.json(null);
+  const u = (await auth0.usersById([row.userId])).get(row.userId);
+  return c.json({
+    userId: row.userId,
+    email: u?.email ?? null,
+    name: u?.name ?? null,
+    picture: u?.picture ?? null,
+    addedAt: row.addedAt,
+  });
+});
+
+/**
+ * Naming the owner hands out the right to give this application's roles, so it needs what the right
+ * itself needs (roles:assign) on top of applications:write, as service accounts do.
+ */
+const manageOwner = requirePermission(P.applicationsWrite, P.rolesAssign);
+
+/**
+ * Makes the person with this (verified) email the owner, in place of the current one: an
+ * application has one owner. Body: { email: string }.
+ */
+route.put("/:key/owner", manageOwner, async (c) => {
+  const key = c.req.param("key");
+  const auth0 = c.get("auth0");
+  await findApp(auth0, key);
+  if (!ownable(c.env, key))
+    bad("The portal's own application has no owner: its roles are given by people with roles:assign");
+  const email = (str(await jsonBody(c), "email", { required: true, max: 254 }) as string).toLowerCase();
+  const found = (await auth0.usersByEmail(email)).filter((u) => u.email_verified);
+  if (!found.length) bad(`No account with the verified email ${email}. They need to sign in once first.`);
+  if (found.length > 1) bad(`Several accounts use ${email}. Link them on the user page first, then try again.`);
+  const userId = found[0].user_id;
+  const db = c.get("db");
+  const before = await db.query.applicationOwners.findFirst({ where: eq(applicationOwners.appKey, key) });
+  if (before?.userId !== userId) {
+    await db
+      .insert(applicationOwners)
+      .values({ appKey: key, userId })
+      .onConflictDoUpdate({
+        target: applicationOwners.appKey,
+        set: { userId, addedAt: sql`(current_timestamp)` },
+      });
+    await audit(c, "application.owner.set", "application", key, { userId, email, replaced: before?.userId ?? null });
+  }
+  return c.json({ userId });
+});
+
+route.delete("/:key/owner", manageOwner, async (c) => {
+  const key = c.req.param("key");
+  const removed = await c
+    .get("db")
+    .delete(applicationOwners)
+    .where(eq(applicationOwners.appKey, key))
+    .returning({ userId: applicationOwners.userId });
+  if (!removed.length) throw new HTTPException(404, { message: "This application has no owner" });
+  await audit(c, "application.owner.remove", "application", key, { userId: removed[0].userId });
   return c.body(null, 204);
 });
 

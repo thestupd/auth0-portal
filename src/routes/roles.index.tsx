@@ -15,12 +15,12 @@ import {
   Td,
 } from "@/components/ui";
 import { type RoleSummary, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import { Guard, givesRoles, hasPermission, useCan } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/roles/")({
   component: () => (
-    <Guard allowed={hasPermission(P.rolesRead)}>
+    <Guard allowed={(me) => hasPermission(P.rolesRead)(me) || givesRoles(me)}>
       <Roles />
     </Guard>
   ),
@@ -48,7 +48,7 @@ function Roles() {
   return (
     <Page
       title="Roles"
-      description="A role is a named set of permissions, from one or more applications. Give roles to groups, or to users directly."
+      description="A role is a named set of one application's permissions. The application's owner gives it to groups, or to users directly."
       actions={newButton}
     >
       <Card flush>

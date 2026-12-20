@@ -1,11 +1,11 @@
 import { and, asc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
-import { groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
+import { applicationOwners, groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
 import { P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { LogEvent } from "../auth0";
-import { type AppEnv, requirePermission } from "../context";
-import { assertMayGrantRoles } from "../grants";
+import { type AppEnv, can, requirePermission } from "../context";
+import { assertMayAssign, assertMayGrantRoles, assignerOf } from "../grants";
 import { LinkError, linkAccounts } from "../linking";
 import { parseExpiry } from "../policy";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
@@ -137,8 +137,11 @@ route.patch("/:id", requirePermission(P.usersWrite), async (c) => {
  * Replaces the user's direct role grants (group roles are unaffected).
  * Body: { roleIds: string[], expires?: { [roleId]: "2027-01-31" | ISO date-time | null } }.
  * A role kept without an `expires` entry keeps its current end date.
+ * For people with roles:assign, and for application owners, who may add, remove and re-date the
+ * roles of their applications only (the user's other direct roles must be sent back unchanged).
  */
-route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
+route.put("/:id/roles", async (c) => {
+  const assigner = await assignerOf(c);
   const id = c.req.param("id");
   const body = await jsonBody(c);
   const roleIds = strList(body, "roleIds") ?? bad("roleIds is required");
@@ -167,6 +170,12 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
     const from = prevExpiry.get(roleId) ?? null;
     return from !== null && (to === null || to > from);
   };
+  await assertMayAssign(c, assigner, [
+    ...before.filter((r) => !roleIds.includes(r)),
+    ...next
+      .filter((v) => !before.includes(v.roleId) || (prevExpiry.get(v.roleId) ?? null) !== v.expiresAt)
+      .map((v) => v.roleId),
+  ]);
   await assertMayGrantRoles(
     c,
     next.filter((v) => !before.includes(v.roleId) || longer(v.roleId, v.expiresAt)).map((v) => v.roleId),
@@ -181,7 +190,8 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
     removed: before.filter((r) => !roleIds.includes(r)),
     expires: Object.fromEntries(next.filter((v) => v.expiresAt).map((v) => [v.roleId, v.expiresAt])),
   });
-  return c.json(await userAccess(c, id));
+  // The user's full profile is for people who may read users, not for every application owner.
+  return can(c.get("caller"), P.usersRead) ? c.json(await userAccess(c, id)) : c.json({ ok: true });
 });
 
 /**
@@ -237,8 +247,8 @@ route.post("/:id/sync", requirePermission(P.rolesAssign), async (c) => {
 });
 
 /**
- * Offboarding in one step: removes every group membership, direct role and pending
- * invite, syncs Auth0 (no roles, no apps), blocks the account and signs it out of
+ * Offboarding in one step: removes every group membership, direct role, application
+ * ownership and pending invite, syncs Auth0 (no roles, no apps), blocks the account and signs it out of
  * every session. Each step's outcome is returned and audited.
  */
 route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), async (c) => {
@@ -255,9 +265,13 @@ route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), asyn
       bad("This is the only administrator. Make someone else administrator first.");
   }
 
-  const [memberships, grants] = await db.batch([
+  const [memberships, grants, owned] = await db.batch([
     db.delete(groupMembers).where(eq(groupMembers.userId, id)).returning({ groupId: groupMembers.groupId }),
     db.delete(userRoles).where(eq(userRoles.userId, id)).returning({ roleId: userRoles.roleId }),
+    db
+      .delete(applicationOwners)
+      .where(eq(applicationOwners.userId, id))
+      .returning({ appKey: applicationOwners.appKey }),
   ]);
   const invited = user.email
     ? await db
@@ -281,6 +295,7 @@ route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), asyn
     email: user.email ?? null,
     groups: memberships.map((m) => m.groupId),
     roles: grants.map((g) => g.roleId),
+    ownedApplications: owned.map((o) => o.appKey),
     invites: invited.length,
     problems,
   });

@@ -7,6 +7,7 @@ import { P } from "../shared/permissions";
 import { actorOf, audit } from "./audit";
 import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
+import { ownedAppKeys } from "./grants";
 import { applyInvitesFor, syncAll } from "./jobs";
 import applications, { listApplications } from "./routes/applications";
 import groups from "./routes/groups";
@@ -61,6 +62,8 @@ api.get("/me", async (c) => {
   return c.json({
     ...me,
     portalPermissions: [...caller.permissions].sort(),
+    // Applications whose roles this person may give and take away (src/api/grants.ts).
+    ownedApps: (await ownedAppKeys(c)).sort(),
     launchable,
     canClaimAdmin: await canClaimAdmin(c),
   });

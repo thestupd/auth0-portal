@@ -5,10 +5,13 @@ import {
   laterExpiry,
   linkProblem,
   ownerChangeProblem,
+  ownerRoleProblem,
   parseExpiry,
   pickPrimary,
   planChanges,
   planFrom,
+  roleAppProblem,
+  roleAudiences,
   sameList,
   serviceClientId,
   splitUserId,
@@ -231,6 +234,44 @@ describe("ownerChangeProblem", () => {
     expect(ownerChangeProblem({ ...owner, expiry: undefined })).toBeNull();
     expect(ownerChangeProblem({ ...owner, expiry: "2027-02-01 00:00:00" })).toMatch(/not longer/);
     expect(ownerChangeProblem({ ...owner, expiry: null })).toMatch(/not longer/);
+  });
+});
+
+describe("roles and their application", () => {
+  const perm = (api: string, name = "access") => ({ resource_server_identifier: api, permission_name: name });
+  const grafana = "api://grafana";
+  const argocd = "api://argocd";
+
+  it("finds the application a role belongs to from its permissions", () => {
+    expect(roleAudiences([perm(grafana), perm(grafana, "dashboards:edit")])).toEqual([grafana]);
+    expect(roleAudiences([perm(grafana), perm(argocd)])).toEqual([argocd, grafana]);
+    expect(roleAudiences([])).toEqual([]);
+  });
+
+  it("lets an application's owner give that application's roles", () => {
+    expect(ownerRoleProblem([grafana], new Set([grafana]))).toBeNull();
+    expect(ownerRoleProblem([argocd, grafana], new Set([grafana, argocd]))).toBeNull();
+  });
+  it("refuses roles of other applications, also when only part of the role is", () => {
+    expect(ownerRoleProblem([argocd], new Set([grafana]))).toMatch(/do not own/);
+    expect(ownerRoleProblem([argocd, grafana], new Set([grafana]))).toMatch(/api:\/\/argocd/);
+    expect(ownerRoleProblem([grafana], new Set())).toMatch(/do not own/);
+  });
+  it("refuses a role without permissions: it belongs to no application", () => {
+    expect(ownerRoleProblem([], new Set([grafana]))).toMatch(/no application/);
+  });
+
+  it("keeps a role to one application", () => {
+    expect(roleAppProblem([], [grafana])).toBeNull();
+    expect(roleAppProblem([grafana], [grafana])).toBeNull();
+    expect(roleAppProblem([grafana], [])).toBeNull();
+    expect(roleAppProblem([], [])).toBeNull();
+    expect(roleAppProblem([], [grafana, argocd])).toMatch(/one application/);
+    expect(roleAppProblem([grafana], [argocd])).toMatch(/one application/);
+  });
+  it("lets a role that already mixes applications grow within them, not beyond", () => {
+    expect(roleAppProblem([grafana, argocd], [grafana])).toBeNull();
+    expect(roleAppProblem([grafana, argocd], ["api://vault"])).toMatch(/one application/);
   });
 });
 

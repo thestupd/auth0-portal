@@ -89,6 +89,8 @@ export function useAction<V = void, R = unknown>(
 export type Perm = { app: string; value: string };
 export type Me = UserDetail & {
   portalPermissions: PortalPermission[];
+  /** Keys of the applications this person owns: they give and take away those applications' roles. */
+  ownedApps: string[];
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -163,10 +165,22 @@ export type RoleDetail = {
   id: string;
   name: string;
   description: string;
+  /** The application the role belongs to (several only for older roles that mix them). */
+  apps: string[];
+  /** Whether the caller may give this role to groups and users (roles:assign, or the application's owner). */
+  canGrant: boolean;
   permissions: Perm[];
   groups: { id: string; name: string }[];
-  directUsers: { userId: string; email: string | null; name: string | null }[];
+  directUsers: { userId: string; email: string | null; name: string | null; expiresAt: string | null }[];
 };
+export type AppOwner = {
+  userId: string;
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+  addedAt: string;
+};
+export type AppRole = { id: string; name: string; description: string; shared: boolean };
 export type Application = {
   key: string;
   name: string;

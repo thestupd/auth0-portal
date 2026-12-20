@@ -3,8 +3,8 @@
  *
  * Auth0 is the source of truth for applications (APIs), permissions, roles and
  * the roles a user effectively holds. D1 stores only what Auth0 cannot:
- * groups, their members/owners and roles, direct role grants, pending invites
- * and the audit log.
+ * groups, their members/owners and roles, direct role grants, application owners,
+ * pending invites and the audit log.
  * After any change here the portal reconciles the affected users in Auth0.
  * User ids are Auth0 user ids (e.g. "google-oauth2|123"); role ids are Auth0 role ids.
  * Timestamps are UTC "YYYY-MM-DD HH:MM:SS" text, comparable with current_timestamp.
@@ -58,6 +58,21 @@ export const userRoles = sqliteTable(
     expiresAt: text("expires_at"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.roleId] }), index("user_roles_role_idx").on(t.roleId)],
+);
+
+/**
+ * The owner of an application: the one person who may give and take away its roles
+ * (src/api/grants.ts). An application has at most one owner; a person can own several.
+ * `app_key` is the key in the application's Auth0 API identifier, `api://{key}`.
+ */
+export const applicationOwners = sqliteTable(
+  "application_owners",
+  {
+    appKey: text("app_key").primaryKey(),
+    userId: text("user_id").notNull(),
+    addedAt: text("added_at").notNull().default(now),
+  },
+  (t) => [index("application_owners_user_idx").on(t.userId)],
 );
 
 /**

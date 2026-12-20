@@ -5,7 +5,7 @@ import { type Db, groupMembers, groupRoles, groups, invites } from "../../db";
 import { P, SLUG } from "../../shared/permissions";
 import { audit } from "../audit";
 import { type AppEnv, can, requirePermission } from "../context";
-import { assertMayGrantGroup, assertMayGrantRoles } from "../grants";
+import { assertMayAssign, assertMayGrantGroup, assertMayGrantRoles, assignerOf, ownedAppKeys } from "../grants";
 import { isActive, ownerChangeProblem, parseExpiry } from "../policy";
 import { activeMember, groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
 import { bad, bool, jsonBody, str, strList } from "../validate";
@@ -109,6 +109,15 @@ route.get("/", async (c) => {
   return c.json(visible.map((g) => ({ ...g, owned: g.owned === 1 })));
 });
 
+/**
+ * Every group's id and name, for choosing the group to give a role to. For people who can see all
+ * groups anyway, and for those who give roles (roles:assign, application owners).
+ */
+route.get("/names", async (c) => {
+  if (!can(c.get("caller"), P.groupsRead)) await assignerOf(c);
+  return c.json(await c.get("db").select({ id: groups.id, name: groups.name }).from(groups).orderBy(asc(groups.name)));
+});
+
 route.get("/:id", async (c) => {
   const id = c.req.param("id");
   const caller = c.get("caller");
@@ -131,7 +140,8 @@ route.get("/:id", async (c) => {
     createdAt: g.createdAt,
     canManageMembers: can(caller, P.groupsWrite) || owner,
     canEdit: can(caller, P.groupsWrite),
-    canAssignRoles: can(caller, P.rolesAssign),
+    // Application owners give their application's roles only; the API checks each role.
+    canAssignRoles: can(caller, P.rolesAssign) || (await ownedAppKeys(c)).length > 0,
     members: members
       .map((m) => {
         const u = people.get(m.userId);
@@ -199,8 +209,13 @@ route.delete("/:id", requirePermission(P.groupsWrite), async (c) => {
   return failed.length ? c.json({ failed }, 207) : c.body(null, 204);
 });
 
-/** Replaces the group's roles. Granting roles is a privileged action, so owners cannot do it. */
-route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
+/**
+ * Replaces the group's roles. Group owners cannot: a role belongs to an application, so this is for
+ * people with roles:assign and for that application's owner, who may add and remove its roles only
+ * (the group's other roles must be sent back unchanged).
+ */
+route.put("/:id/roles", async (c) => {
+  const assigner = await assignerOf(c);
   const id = c.req.param("id");
   const roleIds = strList(await jsonBody(c), "roleIds") ?? bad("roleIds is required");
   const db = c.get("db");
@@ -212,19 +227,16 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
   const before = (
     await db.select({ roleId: groupRoles.roleId }).from(groupRoles).where(eq(groupRoles.groupId, id))
   ).map((r) => r.roleId);
-  await assertMayGrantRoles(
-    c,
-    roleIds.filter((r) => !before.includes(r)),
-  );
+  const added = roleIds.filter((r) => !before.includes(r));
+  const removed = before.filter((r) => !roleIds.includes(r));
+  await assertMayAssign(c, assigner, [...added, ...removed]);
+  await assertMayGrantRoles(c, added);
   await db.batch([
     db.delete(groupRoles).where(eq(groupRoles.groupId, id)),
     ...roleIds.map((roleId) => db.insert(groupRoles).values({ groupId: id, roleId })),
   ]);
   const failed = await reconcileUsers(db, auth0, await groupMemberIds(db, id));
-  await audit(c, "group.roles.set", "group", id, {
-    added: roleIds.filter((r) => !before.includes(r)),
-    removed: before.filter((r) => !roleIds.includes(r)),
-  });
+  await audit(c, "group.roles.set", "group", id, { added, removed });
   return c.json({ ok: true, failed });
 });
 

@@ -10,6 +10,7 @@ import {
   Button,
   Card,
   CheckList,
+  cx,
   ErrorNote,
   ExpiryBadge,
   ExpiryInput,
@@ -25,7 +26,7 @@ import {
   useConfirm,
 } from "@/components/ui";
 import { type OffboardResult, type RoleSummary, type UserDetail, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import { Guard, givesRoles, hasPermission, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/users/$userId")({
@@ -48,7 +49,10 @@ function UserPage() {
   const confirm = useConfirm();
   const path = `/users/${encodeURIComponent(userId)}`;
   const { data: user, error, isLoading } = useGet<UserDetail>(path);
-  const roles = useGet<RoleSummary[]>(can(P.rolesAssign) ? "/roles" : null);
+  const { data: me } = useMe();
+  // Any role with roles:assign; an application's owner gives that application's roles.
+  const assigns = Boolean(me && givesRoles(me));
+  const roles = useGet<RoleSummary[]>(assigns ? "/roles" : null);
   const activity = useGet<Activity[]>(`${path}/activity`);
   const [direct, setDirect] = useState<string[]>([]);
   const [ends, setEnds] = useState<Ends>({});
@@ -57,11 +61,16 @@ function UserPage() {
     setEnds(user ? endsOf(user) : {});
   }, [user]);
 
+  const mayGive = (id: string) => Boolean(roles.data?.some((r) => r.id === id));
   const saveRoles = useAction(
     (api, roleIds: string[]) =>
       api(`${path}/roles`, {
         method: "PUT",
-        body: { roleIds, expires: Object.fromEntries(roleIds.map((id) => [id, endOfDay(ends[id] ?? "")])) },
+        body: {
+          roleIds,
+          // Only for the roles this person may give: the others keep their end date untouched.
+          expires: Object.fromEntries(roleIds.filter(mayGive).map((id) => [id, endOfDay(ends[id] ?? "")])),
+        },
       }),
     { success: "Direct roles updated" },
   );
@@ -93,7 +102,8 @@ function UserPage() {
     );
 
   const label = user.name ?? user.email ?? user.userId;
-  const roleName = (id: string) => roles.data?.find((r) => r.id === id)?.name ?? id;
+  const roleName = (id: string) =>
+    roles.data?.find((r) => r.id === id)?.name ?? user.roles.find((r) => r.id === id)?.name ?? id;
   const savedEnds = endsOf(user);
   const endsDirty = direct.some((id) => (ends[id] ?? "") !== (savedEnds[id] ?? ""));
   const byApp = Object.entries(
@@ -220,7 +230,7 @@ function UserPage() {
         </Card>
 
         <Card title="Direct roles" description="For one-off exceptions. Prefer groups.">
-          {can(P.rolesAssign) ? (
+          {assigns ? (
             <CheckList
               options={(roles.data ?? []).map((r) => ({
                 value: r.id,
@@ -233,12 +243,12 @@ function UserPage() {
               emptyText="No roles exist yet."
             />
           ) : null}
-          {can(P.rolesAssign) && direct.length > 0 && (
+          {assigns && direct.some(mayGive) && (
             <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
               <p className="text-xs font-medium text-slate-500">
                 End dates (optional): access is removed after this day
               </p>
-              {direct.map((id) => (
+              {direct.filter(mayGive).map((id) => (
                 <div key={id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <label htmlFor={`end-${id}`} className="font-medium text-slate-700">
                     {roleName(id)}
@@ -252,10 +262,11 @@ function UserPage() {
               ))}
             </div>
           )}
-          {!can(P.rolesAssign) && (
-            <p className="text-sm text-slate-500">
+          {(!assigns || direct.some((id) => !mayGive(id))) && (
+            <p className={cx("text-sm text-slate-500", assigns && "mt-4 border-t border-slate-100 pt-4")}>
+              {assigns && "Roles of other applications: "}
               {user.roles
-                .filter((r) => r.direct)
+                .filter((r) => r.direct && !(assigns && mayGive(r.id)))
                 .map((r) => r.name)
                 .join(", ") || "None"}
             </p>
