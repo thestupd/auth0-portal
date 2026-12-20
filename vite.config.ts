@@ -13,9 +13,12 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   // Branding is public (it is shown on every page), so it is baked into both the app and the Worker.
   // __BUILD_ID__ tells a deployment it was redeployed, so it re-applies its Auth0 setup (src/setup/runtime.ts).
+  // Unique per build: a build started by branch name gets the branch, not a SHA, as its commit.
   define: {
     __BRANDING__: JSON.stringify(brandingFrom(process.env)),
-    __BUILD_ID__: JSON.stringify(process.env.WORKERS_CI_COMMIT_SHA || process.env.GITHUB_SHA || String(Date.now())),
+    __BUILD_ID__: JSON.stringify(
+      [process.env.WORKERS_CI_COMMIT_SHA || process.env.GITHUB_SHA, Date.now()].filter(Boolean).join("@"),
+    ),
   },
   plugins: [
     cloudflare({ viteEnvironment: { name: "ssr" } }),
