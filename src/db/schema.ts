@@ -91,8 +91,50 @@ export const roleApplications = sqliteTable(
   {
     roleId: text("role_id").primaryKey(),
     appKey: text("app_key").notNull(),
+    /** Listed for members to ask for (access_requests), when the portal's settings allow requests. */
+    requestable: integer({ mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("role_applications_app_idx").on(t.appKey)],
+);
+
+/**
+ * Someone asking for an application's role, for whoever decides on that application to approve or
+ * deny (src/api/routes/requests.ts). The subject is the requester themselves ("user"), a group they
+ * own ("group"), or a service account of an application they manage ("service": on approval it is
+ * granted the permissions the role holds then, on this application's API).
+ * Names are kept as they were when asked, so a request still reads after a rename or a deletion.
+ */
+export const accessRequests = sqliteTable(
+  "access_requests",
+  {
+    id: text().primaryKey(),
+    kind: text({ enum: ["user", "group", "service"] }).notNull(),
+    /** Auth0 user id, group id, or the service account's client id. */
+    subjectId: text("subject_id").notNull(),
+    subjectLabel: text("subject_label").notNull(),
+    /** For a service account: the application it belongs to. */
+    subjectApp: text("subject_app"),
+    roleId: text("role_id").notNull(),
+    roleName: text("role_name").notNull(),
+    /** The application the role belongs to: its owner decides. */
+    appKey: text("app_key").notNull(),
+    reason: text().notNull(),
+    /** For a person: the end date asked for. */
+    expiresAt: text("expires_at"),
+    status: text({ enum: ["pending", "approved", "denied", "cancelled"] })
+      .notNull()
+      .default("pending"),
+    requesterId: text("requester_id").notNull(),
+    requesterEmail: text("requester_email"),
+    createdAt: text("created_at").notNull().default(now),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    note: text().notNull().default(""),
+  },
+  (t) => [
+    index("access_requests_app_idx").on(t.appKey, t.status),
+    index("access_requests_requester_idx").on(t.requesterId),
+  ],
 );
 
 /**

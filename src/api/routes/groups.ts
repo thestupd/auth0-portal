@@ -1,7 +1,7 @@
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { type Db, groupMembers, groupRoles, groups, invites } from "../../db";
+import { accessRequests, type Db, groupMembers, groupRoles, groups, invites } from "../../db";
 import { P, SLUG } from "../../shared/permissions";
 import { audit } from "../audit";
 import { type AppEnv, can, requirePermission } from "../context";
@@ -245,6 +245,11 @@ route.delete("/:id", async (c) => {
   const g = await assertCanManageGroup(c, id);
   const members = await groupMemberIds(db, id);
   await db.delete(groups).where(eq(groups.id, id)); // cascades members and roles
+  await db
+    .delete(accessRequests)
+    .where(
+      and(eq(accessRequests.kind, "group"), eq(accessRequests.subjectId, id), eq(accessRequests.status, "pending")),
+    );
   const failed = await reconcileUsers(db, c.get("auth0"), members);
   await audit(c, "group.delete", "group", id, { name: g.name, members: members.length });
   return failed.length ? c.json({ failed }, 207) : c.body(null, 204);

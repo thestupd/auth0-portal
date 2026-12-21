@@ -12,7 +12,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { groupRoles, groups, roleApplications, userRoles } from "../db";
+import { accessRequests, groupRoles, groups, roleApplications, userRoles } from "../db";
 import { AUDIENCE_PREFIX, audienceOf, PORTAL_APP, ROLE_NAME } from "../shared/permissions";
 import { audit } from "./audit";
 import type { Auth0, RolePermission } from "./auth0";
@@ -20,7 +20,7 @@ import type { AppEnv } from "./context";
 import { appKeyOf, assertMayGrantRoles, assertMayPassOn, ownable, roleAppKey } from "./grants";
 import { parseExpiry, scopedRoleProblem } from "./policy";
 import { groupMemberIds, reconcileUser, reconcileUsers, usersOfRoles } from "./reconcile";
-import { bad, jsonBody, str } from "./validate";
+import { bad, bool, jsonBody, str } from "./validate";
 
 export const ADMIN_ROLE = "IAM Administrator";
 
@@ -60,10 +60,10 @@ async function roleOr404(c: Context<AppEnv>, id: string) {
 export async function roleDetail(c: Context<AppEnv>, id: string, flags: { canEdit: boolean; canGrant: boolean }) {
   const auth0 = c.get("auth0");
   const db = c.get("db");
-  const [role, perms, app, [withRole, direct]] = await Promise.all([
+  const [role, perms, scope, [withRole, direct]] = await Promise.all([
     auth0.role(id),
     auth0.rolePermissions(id),
-    roleAppKey(c, id),
+    db.query.roleApplications.findFirst({ where: eq(roleApplications.roleId, id) }),
     db.batch([
       db
         .select({ id: groups.id, name: groups.name })
@@ -83,7 +83,9 @@ export async function roleDetail(c: Context<AppEnv>, id: string, flags: { canEdi
     name: role.name,
     description: role.description ?? "",
     /** The application the role belongs to; null for a combination role. */
-    app,
+    app: scope?.appKey ?? null,
+    /** Listed for members to ask for (an application's role only). */
+    requestable: scope?.requestable ?? false,
     ...flags,
     permissions: perms.map((p) => ({ app: appKeyOf(p.resource_server_identifier), value: p.permission_name })),
     groups: withRole,
@@ -169,6 +171,9 @@ export async function updateRole(
       name: name ?? role.name,
       description: description ?? role.description ?? "",
     });
+  // Whether members may ask for it: only an application's role has someone to decide.
+  const requestable = bool(b, "requestable");
+  if (requestable !== undefined && !app) bad("Only an application's role can be requested");
   if (app !== appBefore) {
     if (app)
       await db
@@ -177,6 +182,8 @@ export async function updateRole(
         .onConflictDoUpdate({ target: roleApplications.roleId, set: { appKey: app } });
     else await db.delete(roleApplications).where(eq(roleApplications.roleId, id));
   }
+  if (requestable !== undefined)
+    await db.update(roleApplications).set({ requestable }).where(eq(roleApplications.roleId, id));
   if (add.length) await auth0.call("POST", `roles/${id}/permissions`, { permissions: add });
   if (remove.length) await auth0.call("DELETE", `roles/${id}/permissions`, { permissions: remove });
   const changed = { added: add.map(key), removed: remove.map(key) };
@@ -188,6 +195,7 @@ export async function updateRole(
     name,
     description,
     ...(app !== appBefore ? { app, appBefore } : {}),
+    ...(requestable !== undefined ? { requestable } : {}),
     ...changed,
   });
   return { ok: true, failed };
@@ -204,6 +212,8 @@ export async function deleteRole(c: Context<AppEnv>, id: string) {
     db.delete(groupRoles).where(eq(groupRoles.roleId, id)),
     db.delete(userRoles).where(eq(userRoles.roleId, id)),
     db.delete(roleApplications).where(eq(roleApplications.roleId, id)),
+    // Nothing is left to decide on.
+    db.delete(accessRequests).where(and(eq(accessRequests.roleId, id), eq(accessRequests.status, "pending"))),
   ]);
   await auth0.call("DELETE", `roles/${id}`);
   const failed = await reconcileUsers(db, auth0, affected);

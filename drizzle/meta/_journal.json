@@ -43,6 +43,13 @@
       "when": 1797827461833,
       "tag": "0005_self_service_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797834541736,
+      "tag": "0006_access_requests",
+      "breakpoints": true
     }
   ]
 }

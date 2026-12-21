@@ -16,7 +16,14 @@ import {
   Td,
   useConfirm,
 } from "@/components/ui";
-import { type Application, type ServiceAccount, type ServiceAccountCredentials, useAction, useGet } from "@/lib/api";
+import {
+  type Application,
+  type ExternalAccess as External,
+  type ServiceAccount,
+  type ServiceAccountCredentials,
+  useAction,
+  useGet,
+} from "@/lib/api";
 import { useCan, useMe } from "@/lib/me";
 import { P, PORTAL_APP } from "@/shared/permissions";
 
@@ -267,5 +274,73 @@ function CredentialsView({ creds }: { creds: ServiceAccountCredentials }) {
         <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">{curl}</pre>
       </div>
     </div>
+  );
+}
+
+/**
+ * Service accounts of other applications that may call this one: each got its permissions here
+ * through an approved access request. Shown only when there are any.
+ */
+export function ExternalAccess({ app }: { app: Application }) {
+  const can = useCan();
+  const { data: me } = useMe();
+  const confirm = useConfirm();
+  const path = `/applications/${app.key}/external-access`;
+  const { data } = useGet<External[]>(path);
+  const revoke = useAction(
+    (api, e: External) => api(`${path}/${encodeURIComponent(e.clientId)}`, { method: "DELETE" }),
+    { success: (_, e) => `${e.name} can no longer call ${app.name}` },
+  );
+  const manage = (can(P.applicationsWrite) && can(P.rolesAssign)) || Boolean(me?.ownedApps.includes(app.key));
+  if (!data?.length) return null;
+  return (
+    <Card
+      title={`Access from other applications · ${data.length}`}
+      description="Service accounts of other applications that may call this one. Each was approved through an access request."
+      flush
+    >
+      <Table head={["Service account", "Application", "Permissions", ""]}>
+        {data.map((e) => (
+          <tr key={e.clientId}>
+            <Td>
+              <span className="block font-medium text-slate-900">{e.name}</span>
+              <span className="block font-mono text-xs text-slate-500">{e.clientId}</span>
+            </Td>
+            <Td className="font-mono text-xs text-slate-600">{e.app}</Td>
+            <Td>
+              <span className="flex flex-wrap gap-1">
+                {e.permissions.map((p) => (
+                  <Badge key={p}>{p}</Badge>
+                ))}
+              </span>
+            </Td>
+            <Td className="text-right">
+              {manage && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-red-700"
+                  icon={<Trash2 className="h-3.5 w-3.5" />}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: `Remove ${e.name}'s access to ${app.name}?`,
+                        description:
+                          "It can no longer get tokens for this application. Tokens it already has run out on their own.",
+                        confirmLabel: "Remove access",
+                        danger: true,
+                      })
+                    )
+                      revoke.mutate(e);
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
   );
 }

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ClientOnly, createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
 import {
   AppWindow,
+  Inbox,
   KeyRound,
   LayoutGrid,
   Loader2,
@@ -177,6 +178,14 @@ const NAV: NavItem[] = [
     icon: <AppWindow />,
     permission: P.applicationsRead,
     also: (me) => ownsAnApp(me) || me.selfService.applications,
+  },
+  // For everyone once requests are on; whoever decides them keeps it either way.
+  {
+    to: "/requests",
+    label: "Requests",
+    icon: <Inbox />,
+    permission: P.rolesAssign,
+    also: (me) => me.selfService.requests || ownsAnApp(me),
   },
   { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
   { to: "/settings", label: "Settings", icon: <Settings />, permission: P.settingsWrite },

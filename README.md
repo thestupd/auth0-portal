@@ -103,8 +103,25 @@ branding. Both self-service switches are off until someone turns them on:
   gives it one, but its name reaches every application in its members' `groups` claim: applications should
   give access through roles and permissions, not group names. Names such as `admins` and `owners` are kept back.
 
+- _Members can request access_: see **Access requests** below.
+
 Turning a switch off stops new ones; applications and groups already made stay with their owners. Service
 accounts never create either for themselves.
+
+**Access requests.** With the switch on, an application's owner marks which of its roles people can ask for (the
+role's page). Anyone signed in then asks under **Requests**, with a reason, for:
+
+- themselves, optionally until an end date;
+- a group they own (every member gets the role);
+- a service account of an application they manage. On approval it may call the role's application with the
+  permissions the role holds at that moment: a grant on that API, which later changes to the role do not
+  follow. The application page lists such access under _Access from other applications_ and removes it.
+
+The owner of the role's application decides, or whoever could give the role by hand: `roles:assign` for people
+and groups, `applications:write` and `roles:assign` for a service account. Approving does exactly what giving
+the role by hand does, and is in the audit log with the request. The requester can cancel while it waits, and at
+most 20 of one person's requests wait at a time. Only application roles can be requested, never the portal's own
+permissions or combination roles. There are no notifications: deciders see what waits for them under Requests.
 
 **Application owners.** An application has one owner (a person can own several applications): whoever created
 it, until someone with `applications:write` names another on the application page. Without any portal permission
