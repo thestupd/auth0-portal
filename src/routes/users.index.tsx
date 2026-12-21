@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   ErrorNote,
   Page,
@@ -56,9 +57,7 @@ function UsersPage() {
           <div className="flex items-center gap-4">
             {data?.activationRequired && (
               <label className="flex items-center gap-2 text-sm text-slate-600">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-slate-900"
+                <Checkbox
                   checked={waiting}
                   onChange={(e) => {
                     setWaiting(e.target.checked);

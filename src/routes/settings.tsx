@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
-import { Card, ErrorNote, Field, Input, Page, PageSkeleton, SaveBar } from "@/components/ui";
+import { Card, ErrorNote, Field, Input, NumberInput, Page, PageSkeleton, SaveBar, Toggle } from "@/components/ui";
 import { type BrandingValues, type PortalSettings, useAction, useGet } from "@/lib/api";
 import { setSiteBranding } from "@/lib/branding";
 import { Guard, hasPermission } from "@/lib/me";
@@ -61,8 +61,6 @@ function Settings() {
   if (isLoading || !data || !form || !saved) return <PageSkeleton />;
 
   const dirty = JSON.stringify(form) !== savedKey;
-  const limit = (key: "applicationLimit" | "groupLimit", value: string) =>
-    setForm({ ...form, [key]: Math.min(100, Math.max(1, Math.round(Number(value)) || 1)) });
 
   return (
     <Page title="Settings" description="How this site presents itself, and what its members may do without asking.">
@@ -79,13 +77,11 @@ function Settings() {
               hint="Anyone signed in can add an application to get sign-in for it. They become its owner: they manage its sign-in client, permissions and roles, and decide who gets those roles."
             >
               <Field label="Applications per member" hint="The most one member can own this way (1 to 100).">
-                <Input
-                  type="number"
+                <NumberInput
                   min={1}
                   max={100}
-                  className="block max-w-28"
                   value={form.applicationLimit}
-                  onChange={(e) => limit("applicationLimit", e.target.value)}
+                  onChange={(applicationLimit) => setForm({ ...form, applicationLimit })}
                 />
               </Field>
             </Switch>
@@ -96,13 +92,11 @@ function Settings() {
               hint="Anyone signed in can create a group and becomes its owner: they manage its members, rename it and delete it. A group gives nothing until someone who may assign roles gives it one. Its name still reaches every application in its members' tokens, so applications should give access through roles, not through group names."
             >
               <Field label="Groups per member" hint="The most one member can own this way (1 to 100).">
-                <Input
-                  type="number"
+                <NumberInput
                   min={1}
                   max={100}
-                  className="block max-w-28"
                   value={form.groupLimit}
-                  onChange={(e) => limit("groupLimit", e.target.value)}
+                  onChange={(groupLimit) => setForm({ ...form, groupLimit })}
                 />
               </Field>
             </Switch>
@@ -168,32 +162,23 @@ function Settings() {
               label="Application token lifetime (days)"
               hint="How long an access token for an application lasts, 1 to 30. Longer means callers that reuse their token need fewer; a permission taken away keeps working until the token runs out. Applies to every application, not the portal itself."
             >
-              <Input
-                type="number"
+              <NumberInput
                 min={1}
                 max={30}
-                className="block max-w-28"
                 value={form.tokenLifetimeDays}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    tokenLifetimeDays: Math.min(30, Math.max(1, Math.round(Number(e.target.value)) || 1)),
-                  })
-                }
+                onChange={(tokenLifetimeDays) => setForm({ ...form, tokenLifetimeDays })}
               />
             </Field>
             <Field
               label="Monthly machine-token quota"
               hint="What your Auth0 plan allows (1,000 on the free plan). Auth0 does not report it, so enter it here for the Dashboard."
             >
-              <Input
-                type="number"
+              <NumberInput
                 min={1}
-                className="block max-w-40"
+                step={100}
+                className="w-44"
                 value={form.m2mMonthlyQuota}
-                onChange={(e) =>
-                  setForm({ ...form, m2mMonthlyQuota: Math.max(1, Math.round(Number(e.target.value)) || 1) })
-                }
+                onChange={(m2mMonthlyQuota) => setForm({ ...form, m2mMonthlyQuota })}
               />
             </Field>
           </div>
@@ -259,18 +244,13 @@ function Switch({
   return (
     <div>
       <label className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          className="mt-0.5 h-4 w-4 accent-slate-900"
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-        />
+        <Toggle checked={checked} onChange={onChange} />
         <span>
           <span className="block text-sm font-medium text-slate-900">{title}</span>
           <span className="block max-w-2xl text-xs text-slate-500">{hint}</span>
         </span>
       </label>
-      {checked && children && <div className="mt-3 ml-7">{children}</div>}
+      {checked && children && <div className="mt-3 ml-12">{children}</div>}
     </div>
   );
 }

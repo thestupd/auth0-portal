@@ -69,7 +69,7 @@ function Requests() {
   const catalog = useGet<RequestCatalog>(form ? "/requests/catalog" : null);
   // A service account is asked for by whoever manages its application.
   const managesAll = can(P.applicationsWrite) && can(P.rolesAssign);
-  const everyApp = useGet<Application[]>(form?.kind === "service" && managesAll ? "/applications" : null);
+  const everyApp = useGet<Application[]>(form && forApp(form.kind) && managesAll ? "/applications" : null);
   const fromApps = managesAll ? (everyApp.data ?? []).map((a) => a.key) : (me?.ownedApps ?? []);
   const clients = useGet<AppClient[]>(
     form && forApp(form.kind) && form.fromApp ? `/applications/${form.fromApp}/clients` : null,

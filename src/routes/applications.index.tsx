@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   ErrorNote,
   Field,
@@ -163,9 +164,8 @@ function Applications() {
           />
         </Field>
         <label className="flex items-start gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4 accent-slate-900"
+          <Checkbox
+            className="mt-0.5"
             checked={form.createClient}
             onChange={(e) => setForm({ ...form, createClient: e.target.checked })}
           />
