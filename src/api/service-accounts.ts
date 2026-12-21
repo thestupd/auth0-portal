@@ -22,6 +22,7 @@ import {
   appOfClient,
   clientOr400,
   grantOf,
+  ownerAppOf,
   setGrant,
   subjectOf,
 } from "./api-access";
@@ -105,13 +106,13 @@ export async function findAccount(auth0: Auth0, key: string, clientId: string) {
   return client;
 }
 
-function checkKnown(rs: ResourceServer, wanted: string[]) {
+export function checkKnown(rs: ResourceServer, wanted: string[]) {
   const known = new Set((rs.scopes ?? []).map((s) => s.value));
   const unknown = wanted.filter((p) => !known.has(p));
   if (unknown.length) bad(`Unknown permission: ${unknown.join(", ")}`);
 }
 
-function checkWithheld(c: Context<AppEnv>, key: string, wanted: string[]) {
+export function checkWithheld(c: Context<AppEnv>, key: string, wanted: string[]) {
   const withheld = withheldPortalPermissions(key, PORTAL_APP, wanted, c.get("caller").permissions);
   if (withheld.length)
     throw new HTTPException(403, {
@@ -160,13 +161,7 @@ export function serviceAccountRoutes(
 
   route.post("/:key/service-accounts", manage, async (c) => {
     const key = c.req.param("key");
-    // An application now calls as itself, with its own client id and secret (api-access.ts), so it
-    // gets no new service accounts; the ones it has keep working until deleted. The portal has no
-    // client with a secret, so a machine that calls the portal's API still needs one.
-    if (key !== PORTAL_APP)
-      bad(
-        "Applications no longer get service accounts: give the application itself the permissions, under API access on its page.",
-      );
+    // The older way to make a machine client (clients.ts): kept for scripts that already use it.
     const b = await jsonBody(c);
     const name = str(b, "name", { required: true, max: 100 }) as string;
     const description = str(b, "description", { max: 140 }) ?? "";
@@ -288,7 +283,7 @@ export function serviceAccountRoutes(
         clientId: client.client_id,
         name: client.name,
         app: from,
-        kind: account ? "service" : subjectOf(g) === "user" ? "delegated" : "application",
+        kind: subjectOf(g) === "user" ? "delegated" : "application",
         permissions: [...g.scope].sort(),
       });
     }
@@ -340,7 +335,23 @@ export function serviceAccountRoutes(
       /** Whether acting for signed-in users needs approval (Settings); otherwise Auth0 allows it to any application. */
       enforced: (await portalSettings(c.get("db"))).requireApiGrants,
       tokenUrl: `https://${c.env.AUTH0_LOGIN_DOMAIN}/oauth/token`,
-      access: client ? await apiAccessOf(auth0, key, client.client_id) : [],
+      access: (
+        await Promise.all(
+          (
+            await auth0.clients()
+          )
+            .filter((cl) => ownerAppOf(cl) === key)
+            .map(async (cl) =>
+              (
+                await apiAccessOf(auth0, key, cl.client_id)
+              ).map((a) => ({
+                ...a,
+                clientId: cl.client_id,
+                client: cl.name,
+              })),
+            ),
+        )
+      ).flat(),
     });
   });
 

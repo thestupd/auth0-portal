@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Eye, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ApiAccess, ExternalAccess, ServiceAccounts } from "@/components/service-accounts";
+import { ApiAccess, Clients, ExternalAccess } from "@/components/service-accounts";
 import {
   type Activity,
   ActivityList,
@@ -28,6 +28,7 @@ import {
   type AppRole,
   CLIENT_TYPE_LABEL,
   type ClientType,
+  SIGN_IN_TYPES,
   useAction,
   useGet,
 } from "@/lib/api";
@@ -262,7 +263,7 @@ function AppPage() {
                   disabled={!editable}
                   onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
                 >
-                  {(Object.keys(CLIENT_TYPE_LABEL) as ClientType[]).map((t) => (
+                  {SIGN_IN_TYPES.map((t) => (
                     <option key={t} value={t}>
                       {CLIENT_TYPE_LABEL[t]}
                     </option>
@@ -330,7 +331,7 @@ function AppPage() {
                     value={form.clientType}
                     onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
                   >
-                    {(Object.keys(CLIENT_TYPE_LABEL) as ClientType[]).map((t) => (
+                    {SIGN_IN_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {CLIENT_TYPE_LABEL[t]}
                       </option>
@@ -350,7 +351,7 @@ function AppPage() {
 
       {!app.builtIn && <AppRoles path={path} appKey={app.key} editable={editable} />}
 
-      <ServiceAccounts app={app} />
+      <Clients app={app} />
 
       {!app.builtIn && <ApiAccess app={app} />}
 

@@ -12,9 +12,10 @@ import {
   PORTAL_PERMISSIONS,
   SLUG,
 } from "../../shared/permissions";
-import { subjectOf, syncOwnGrant } from "../api-access";
+import { ownerAppOf, primaryClient, subjectOf, syncOwnGrants } from "../api-access";
 import { audit } from "../audit";
 import type { Auth0, Client, ClientGrant, ResourceServer, Scope } from "../auth0";
+import { clientRoutes, makeClient, PUBLIC_REFRESH_TOKEN } from "../clients";
 import { type AppEnv, can, requirePermission } from "../context";
 import { assertManagesApp, assertViewsApp, managesApp, ownable, ownedAppKeys, roleAppKey } from "../grants";
 import {
@@ -24,11 +25,12 @@ import {
   clientTypeSettings,
   isPublicClient,
   RESERVED_APP_KEYS,
+  signsIn,
 } from "../policy";
 import { assertSelfService, portalSettings } from "../portal-settings";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
 import { assignRole, createRole, deleteRole, roleDetail, unassignRole, updateRole } from "../role-ops";
-import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
+import { dropGrantedPermission, serviceAccountRoutes } from "../service-accounts";
 import { tokenLifetimeSeconds } from "../usage";
 import { bad, jsonBody, str, urlList } from "../validate";
 import { groupNames } from "./groups";
@@ -78,10 +80,7 @@ export async function listApplications(auth0: Auth0): Promise<Application[]> {
     .filter((s) => s.identifier.startsWith(AUDIENCE_PREFIX))
     .map((s) => {
       const key = s.identifier.slice(AUDIENCE_PREFIX.length);
-      return toApp(
-        s,
-        clients.find((c) => c.client_metadata?.app_identifier === key),
-      );
+      return toApp(s, primaryClient(clients, key));
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -90,7 +89,7 @@ async function findApp(auth0: Auth0, key: string) {
   const servers = await auth0.resourceServers();
   const rs = servers.find((s) => s.identifier === audienceOf(key));
   if (!rs) throw new HTTPException(404, { message: `Application ${key} not found` });
-  const client = (await auth0.clients()).find((c) => c.client_metadata?.app_identifier === key);
+  const client = primaryClient(await auth0.clients(), key);
   return { rs, client };
 }
 
@@ -105,20 +104,11 @@ type ClientFields = {
 /** The client type asked for, when one was. */
 function clientTypeIn(b: Record<string, unknown>): ClientType | undefined {
   if (b.clientType === undefined) return undefined;
-  if (!CLIENT_TYPES.includes(b.clientType as ClientType)) bad(`clientType must be one of ${CLIENT_TYPES.join(", ")}`);
-  return b.clientType as ClientType;
+  const type = b.clientType as ClientType;
+  // The application's own sign-in client signs people in; a machine client is added on its page.
+  if (!CLIENT_TYPES.includes(type) || !signsIn(type)) bad("clientType must be one of web, spa, native");
+  return type;
 }
-
-// A browser or device holds the refresh token of a public client: each is used once and replaced.
-const PUBLIC_REFRESH_TOKEN = {
-  rotation_type: "rotating",
-  expiration_type: "expiring",
-  token_lifetime: 2592000,
-  idle_token_lifetime: 1296000,
-  infinite_token_lifetime: false,
-  infinite_idle_token_lifetime: false,
-  leeway: 0,
-};
 
 const clientBody = (key: string, name: string, f: ClientFields) => ({
   name,
@@ -128,32 +118,9 @@ const clientBody = (key: string, name: string, f: ClientFields) => ({
   client_metadata: { app_identifier: key, launch_url: f.launchUrl ?? "" },
 });
 
-async function createClient(env: Env, auth0: Auth0, key: string, name: string, f: ClientFields) {
-  const type = f.type ?? "web";
-  const client = await auth0.call<Client>("POST", "clients", {
-    ...clientBody(key, name, f),
-    ...clientTypeSettings(type, f.callbacks ?? []),
-    grant_types: ["authorization_code", "refresh_token"],
-    oidc_conformant: true,
-    jwt_configuration: { alg: "RS256", lifetime_in_seconds: 36000 },
-    ...(isPublicClient(type) ? { refresh_token: PUBLIC_REFRESH_TOKEN } : {}),
-  });
-  // Enable the default sign-in connections for the new client.
-  const wanted = env.AUTH0_DEFAULT_CONNECTIONS || "google-oauth2";
-  const conns = await auth0.all<{ id: string; name: string }>(
-    "connections?fields=id,name&include_fields=true",
-    "connections",
-  );
-  for (const name of wanted
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)) {
-    const conn = conns.find((x) => x.name === name);
-    if (conn)
-      await auth0.call("PATCH", `connections/${conn.id}/clients`, [{ client_id: client.client_id, status: true }]);
-  }
-  return client;
-}
+/** The application's first sign-in client: it carries the launch URL and the description. */
+const createClient = (env: Env, auth0: Auth0, key: string, name: string, f: ClientFields) =>
+  makeClient(env, auth0, f.type ?? "web", clientBody(key, name, f));
 
 const route = new Hono<AppEnv>();
 
@@ -220,7 +187,7 @@ route.post("/", async (c) => {
   const client = withClient ? await createClient(c.env, auth0, key, name, fields) : undefined;
   // New APIs follow the setting at once; the hourly job would only get to them later.
   if ((await portalSettings(c.get("db"))).requireApiGrants) {
-    await syncOwnGrant(c.get("db"), auth0, rs, client?.client_id);
+    await syncOwnGrants(c.get("db"), auth0, rs);
     await auth0.call("PATCH", `resource-servers/${rs.id}`, {
       subject_type_authorization: { user: { policy: "require_client_grant" } },
     });
@@ -284,8 +251,8 @@ route.patch("/:key", async (c) => {
     } else if (type === "spa") typed = { web_origins: clientTypeSettings(type, fields.callbacks ?? []).web_origins };
     await auth0.call("PATCH", `clients/${client.client_id}`, { ...clientBody(key, name, fields), ...typed });
   } else if (b.createClient === true) {
-    const made = await createClient(c.env, auth0, key, name, fields);
-    await syncOwnGrant(c.get("db"), auth0, rs, made.client_id);
+    await createClient(c.env, auth0, key, name, fields);
+    await syncOwnGrants(c.get("db"), auth0, rs);
   }
   await audit(c, "application.update", "application", key, { name, ...fields });
   const fresh = await findApp(auth0, key);
@@ -296,7 +263,7 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
   const key = c.req.param("key");
   if (key === PORTAL_APP) bad("The portal's own application cannot be deleted");
   const auth0 = c.get("auth0");
-  const { rs, client } = await findApp(auth0, key);
+  const { rs } = await findApp(auth0, key);
   // Deleting the API also removes its permissions from every role; whoever
   // could open the app loses it from app_metadata.apps on reconcile.
   const db = c.get("db");
@@ -304,10 +271,10 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
     ...(await rolesGranting(auth0, rs.identifier)),
     ...(await db.select().from(roleApplications).where(eq(roleApplications.appKey, key))).map((r) => r.roleId),
   ]);
-  if (client) await auth0.call("DELETE", `clients/${client.client_id}`);
-  // Its service accounts go too: without the API they could do nothing, and a stray machine
-  // credential would come back to life if an application with the same key were made again.
-  const serviceAccounts = await serviceAccountIds(auth0, key);
+  // Every client goes too, read past the list cache: without the API a machine client could do
+  // nothing, and a stray credential would come back to life if the key were used again.
+  const all = await auth0.all<Client>("clients?fields=client_id,client_metadata&include_fields=true", "clients");
+  const serviceAccounts = all.filter((cl) => ownerAppOf(cl) === key).map((cl) => cl.client_id);
   for (const id of serviceAccounts) await auth0.call("DELETE", `clients/${encodeURIComponent(id)}`);
   await auth0.call("DELETE", `resource-servers/${rs.id}`);
   // Its own roles go with it (they hold nothing else), and so does its owner: an application made
@@ -363,13 +330,13 @@ route.post("/:key/permissions", async (c) => {
   const value = str(b, "value", { required: true, pattern: PERMISSION_VALUE }) as string;
   const description = str(b, "description", { max: 140 }) ?? value;
   const auth0 = c.get("auth0");
-  const { rs, client } = await findApp(auth0, key);
+  const { rs } = await findApp(auth0, key);
   const scopes = rs.scopes ?? [];
   if (scopes.some((s) => s.value === value)) bad(`Permission ${value} already exists`);
   const next = [...scopes, { value, description }];
   await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes: next });
   // While grants are demanded, the application's own sign-in must be able to ask for the new permission.
-  await syncOwnGrant(c.get("db"), auth0, { ...rs, scopes: next }, client?.client_id);
+  await syncOwnGrants(c.get("db"), auth0, { ...rs, scopes: next });
   await audit(c, "permission.create", "application", key, { value, description });
   return c.json({ value, description }, 201);
 });
@@ -543,5 +510,6 @@ route.delete("/:key/owner", manageOwner, async (c) => {
 });
 
 serviceAccountRoutes(route, findApp);
+clientRoutes(route, findApp);
 
 export default route;

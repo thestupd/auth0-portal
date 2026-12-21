@@ -31,6 +31,25 @@ export const subjectOf = (g: Pick<ClientGrant, "subject_type">) => g.subject_typ
 /** The application a sign-in client belongs to. */
 export const appOfClient = (c: Client) => c.client_metadata?.app_identifier;
 
+/** client_metadata key naming the application a machine client (once "service account") belongs to. */
+export const MACHINE_CLIENT_OF = "service_account_for";
+
+/** The application any client belongs to: its sign-in clients and its machine clients. */
+export const ownerAppOf = (c: Client) => appOfClient(c) ?? c.client_metadata?.[MACHINE_CLIENT_OF];
+
+/** An application's sign-in clients. */
+export const signInClientsOf = (clients: readonly Client[], key: string) =>
+  clients.filter((c) => appOfClient(c) === key);
+
+/**
+ * The sign-in client that carries the application's launch URL and description: the one made with
+ * the application (it alone has a launch_url entry), else the first.
+ */
+export function primaryClient(clients: readonly Client[], key: string): Client | undefined {
+  const own = signInClientsOf(clients, key);
+  return own.find((c) => c.client_metadata?.launch_url !== undefined) ?? own[0];
+}
+
 /** A client's grant of one kind on an API, read past the list cache. */
 export async function grantOf(auth0: Auth0, audience: string, clientId: string, subject: "client" | "user" = "client") {
   const grants = await auth0.all<ClientGrant>(
@@ -97,9 +116,8 @@ export async function applyApiAccessPolicy(db: Db, auth0: Auth0, env: Env) {
     const current = rs.subject_type_authorization?.user?.policy;
     if (on) {
       const key = rs.identifier.slice(AUDIENCE_PREFIX.length);
-      const own = clients.find((c) => appOfClient(c) === key);
-      // First the grant, then the demand for it: the other way round breaks sign-in in between.
-      if (own && (await ensureOwnGrant(auth0, rs, own.client_id))) grants++;
+      // First the grants, then the demand for them: the other way round breaks sign-in in between.
+      for (const own of signInClientsOf(clients, key)) if (await ensureOwnGrant(auth0, rs, own.client_id)) grants++;
     }
     if (current === want || (!on && current === undefined)) continue;
     await auth0.call("PATCH", `resource-servers/${rs.id}`, { subject_type_authorization: { user: { policy: want } } });
@@ -108,9 +126,14 @@ export async function applyApiAccessPolicy(db: Db, auth0: Auth0, env: Env) {
   return { apis, grants };
 }
 
-/** After an application's client or permissions changed: keeps its own grant whole while grants are demanded. */
-export async function syncOwnGrant(db: Db, auth0: Auth0, rs: ResourceServer, clientId: string | undefined) {
-  if (clientId && (await portalSettings(db)).requireApiGrants) await ensureOwnGrant(auth0, rs, clientId);
+/**
+ * After an application's clients or permissions changed: keeps every sign-in client's grant on the
+ * application's own API whole while grants are demanded.
+ */
+export async function syncOwnGrants(db: Db, auth0: Auth0, rs: ResourceServer) {
+  if (!(await portalSettings(db)).requireApiGrants) return;
+  const key = rs.identifier.slice(AUDIENCE_PREFIX.length);
+  for (const own of signInClientsOf(await auth0.clients(), key)) await ensureOwnGrant(auth0, rs, own.client_id);
 }
 
 export type ApiAccess = {

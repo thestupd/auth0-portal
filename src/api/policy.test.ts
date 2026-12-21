@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activationState,
+  clientRequestProblem,
   clientTypeOf,
   clientTypeSettings,
   DEFAULT_PORTAL_SETTINGS,
@@ -8,6 +9,7 @@ import {
   diffRoles,
   grantedScopes,
   grantSubject,
+  hasSecret,
   isActive,
   isClientKind,
   isPublicClient,
@@ -28,6 +30,7 @@ import {
   scopedRoleProblem,
   selfServiceProblem,
   serviceClientId,
+  signsIn,
   splitUserId,
   syncGuard,
   toDbTime,
@@ -588,5 +591,42 @@ describe("client types", () => {
       token_endpoint_auth_method: "none",
       web_origins: ["http://localhost:5173", "https://a.example"],
     });
+  });
+});
+
+describe("an application's clients", () => {
+  it("include machine clients, which were service accounts", () => {
+    expect(clientTypeOf({ app_type: "non_interactive", token_endpoint_auth_method: "client_secret_post" })).toBe(
+      "machine",
+    );
+    expect(clientTypeSettings("machine", [])).toEqual({
+      app_type: "non_interactive",
+      token_endpoint_auth_method: "client_secret_post",
+    });
+  });
+
+  it("call as themselves only with a secret, and sign people in unless they are machines", () => {
+    expect((["web", "spa", "native", "machine"] as const).filter(hasSecret)).toEqual(["web", "machine"]);
+    expect((["web", "spa", "native", "machine"] as const).filter(signsIn)).toEqual(["web", "spa", "native"]);
+    expect(isPublicClient("machine")).toBe(false);
+  });
+
+  it("can be asked for as themselves only with a secret", () => {
+    for (const kind of ["application", "service"] as const) {
+      expect(clientRequestProblem(kind, "web")).toBeNull();
+      expect(clientRequestProblem(kind, "machine")).toBeNull();
+      expect(clientRequestProblem(kind, "spa")).toMatch(/no secret/);
+      expect(clientRequestProblem(kind, "native")).toMatch(/no secret/);
+    }
+  });
+
+  it("can be asked to act for signed-in users only when people sign in through them", () => {
+    for (const type of ["web", "spa", "native"] as const) expect(clientRequestProblem("delegated", type)).toBeNull();
+    expect(clientRequestProblem("delegated", "machine")).toMatch(/signs nobody in/);
+  });
+
+  it("are never the subject of a request for a person or a group", () => {
+    expect(clientRequestProblem("user", "web")).not.toBeNull();
+    expect(clientRequestProblem("group", "machine")).not.toBeNull();
   });
 });
