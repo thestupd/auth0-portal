@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/thestupd/auth0-portal/compare/v0.5.0...v0.6.0) (2026-12-21)
+
+
+### Features
+
+* approval for new accounts, with auto-activated email domains ([#19](https://github.com/thestupd/auth0-portal/issues/19)) ([4be4555](https://github.com/thestupd/auth0-portal/commit/4be455579a92d12c3d21c7daa4ae5a6db08cf943))
+
 ## [0.5.0](https://github.com/thestupd/auth0-portal/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
