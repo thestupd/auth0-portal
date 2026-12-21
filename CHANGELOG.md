@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/thestupd/auth0-portal/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* access requests for application roles ([#17](https://github.com/thestupd/auth0-portal/issues/17)) ([7c80392](https://github.com/thestupd/auth0-portal/commit/7c803921c3d84faaf41edd299042ab6eedcf47f2))
+
 ## [0.4.0](https://github.com/thestupd/auth0-portal/compare/v0.3.1...v0.4.0) (2026-12-21)
 
 
