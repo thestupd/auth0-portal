@@ -1,7 +1,15 @@
 name: Release
 # release-please reads Conventional Commit titles on main, keeps a release PR open (version bump in
 # package.json and CHANGELOG.md), and when that PR is merged tags vX.Y.Z and publishes a GitHub release.
-# Config: release-please-config.json and .release-please-manifest.json. Releasing does not deploy.
+# Config: release-please-config.json and .release-please-manifest.json. A release moves `stable`, and
+# with the CLOUDFLARE_DEPLOY_HOOK secret starts the Workers Build that deploys it.
+#
+# Secrets (both optional):
+# - RELEASE_TOKEN: fine-grained token for this repository (Contents, Pull requests and Issues: read and
+#   write). release-please uses it so the release PR runs its checks; with the default GITHUB_TOKEN no
+#   workflow runs on it, and its required `check` stays pending until someone closes and reopens it.
+# - CLOUDFLARE_DEPLOY_HOOK: a Workers Builds deploy hook URL for `stable`. Workers Builds does not
+#   build on a branch update made by GitHub Actions, so the release calls the hook instead.
 on:
   push:
     branches: [main]
@@ -10,7 +18,6 @@ permissions:
   contents: write
   pull-requests: write
   issues: write # labels on the release PR
-  actions: write # dispatch CI on the release PR
 
 concurrency:
   group: release
@@ -22,19 +29,39 @@ jobs:
     if: github.repository == 'thestupd/auth0-portal'
     runs-on: ubuntu-latest
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      # The release PR is made with GITHUB_TOKEN, which starts no workflows, so its required `check`
-      # would never run. A dispatched run is the exception: run CI on the release branch.
-      - name: Check the release PR
-        if: steps.release.outputs.prs_created == 'true'
+      # `stable` follows the latest release: deployments that build from this repository (Workers
+      # Builds watching `stable`) get each release, never unreleased work on main. Moved with
+      # GITHUB_TOKEN on purpose: Workers Builds ignores that push, so the deploy hook below is the one
+      # build of each release.
+      - name: Move stable to the release
+        if: steps.release.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.release.outputs.sha }}
         run: |
-          for branch in $(gh pr list --label "autorelease: pending" --state open --json headRefName --jq '.[].headRefName'); do
-            gh workflow run ci.yml --ref "$branch"
-          done
+          if gh api "repos/$GH_REPO/git/ref/heads/stable" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/stable" -f sha="$SHA" -F force=false >/dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/heads/stable -f sha="$SHA" >/dev/null
+          fi
+          echo "stable -> ${{ steps.release.outputs.tag_name }} ($SHA)"
+      - name: Deploy the release
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "No CLOUDFLARE_DEPLOY_HOOK secret: not deploying."; exit 0; fi
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Workers Build started for ${{ steps.release.outputs.tag_name }}"
+      - name: Release PR checks
+        if: steps.release.outputs.prs_created == 'true' && env.HAS_TOKEN != 'true'
+        env:
+          HAS_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
+        run: echo "::notice::No RELEASE_TOKEN secret, so the release PR runs no checks. Close and reopen it to run them."

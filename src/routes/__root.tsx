@@ -1,13 +1,28 @@
 import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ClientOnly, createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
-import { AppWindow, KeyRound, LayoutGrid, Loader2, LogOut, ScrollText, Users, UsersRound } from "lucide-react";
+import {
+  AppWindow,
+  ChartColumn,
+  Inbox,
+  KeyRound,
+  LayoutGrid,
+  Loader2,
+  LogOut,
+  ScrollText,
+  Settings,
+  Users,
+  UsersRound,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
-import { useMe } from "@/lib/me";
+import type { Me } from "@/lib/api";
+import { type SiteBranding, setSiteBranding, useSiteBranding } from "@/lib/branding";
+import { ownsAnApp, useMe } from "@/lib/me";
 import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
+import { VERSION } from "@/shared/version";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -46,7 +61,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
 });
 
-type PublicConfig = { domain: string; clientId: string; audience: string };
+type PublicConfig = { domain: string; clientId: string; audience: string; setup?: boolean; branding?: SiteBranding };
 
 function Providers({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -54,9 +69,13 @@ function Providers({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json() as Promise<PublicConfig>)
-      .then((c) =>
-        c.clientId ? setConfig(c) : setError("AUTH0_SPA_CLIENT_ID is not configured. Run `npm run bootstrap`."),
-      )
+      .then((c) => {
+        setSiteBranding(c.branding);
+        // A new deployment: the Worker's setup page connects it to Auth0.
+        if (c.setup) window.location.replace("/setup");
+        else if (c.clientId) setConfig(c);
+        else setError("AUTH0_SPA_CLIENT_ID is not configured. Run `npm run bootstrap`.");
+      })
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <Splash message={error} error />;
@@ -78,9 +97,9 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** The configured logo (APP_LOGO_URL); decorative, the app name is always next to it or in the title. */
+/** The site's logo (Settings page); decorative, the app name is always next to it or in the title. */
 const Logo = ({ className }: { className: string }) => (
-  <img src={BRANDING.logoUrl} alt="" className={cx("shrink-0 rounded-lg object-contain", className)} />
+  <img src={useSiteBranding().logoUrl} alt="" className={cx("shrink-0 rounded-lg object-contain", className)} />
 );
 
 /** Full-screen status used while signing in or when sign-in fails. */
@@ -136,22 +155,51 @@ function Shell() {
   );
 }
 
-type NavItem = { to: string; label: string; icon: ReactNode; permission?: PortalPermission; ownerOk?: boolean };
+/** `also`: who sees the item without the permission (group owners, application owners). */
+type NavItem = {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  permission?: PortalPermission;
+  also?: (me: Me) => boolean;
+};
 const NAV: NavItem[] = [
   { to: "/", label: "My apps", icon: <LayoutGrid /> },
   { to: "/users", label: "Users", icon: <Users />, permission: P.usersRead },
-  { to: "/groups", label: "Groups", icon: <UsersRound />, permission: P.groupsRead, ownerOk: true },
+  {
+    to: "/groups",
+    label: "Groups",
+    icon: <UsersRound />,
+    permission: P.groupsRead,
+    also: (me) => me.groups.some((g) => g.isOwner) || me.selfService.groups,
+  },
   { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead },
-  { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead },
+  {
+    to: "/applications",
+    label: "Applications",
+    icon: <AppWindow />,
+    permission: P.applicationsRead,
+    also: (me) => ownsAnApp(me) || me.selfService.applications,
+  },
+  // For everyone once requests are on; whoever decides them keeps it either way.
+  {
+    to: "/requests",
+    label: "Requests",
+    icon: <Inbox />,
+    permission: P.rolesAssign,
+    also: (me) => me.selfService.requests || ownsAnApp(me),
+  },
+  { to: "/dashboard", label: "Dashboard", icon: <ChartColumn />, permission: P.auditRead },
   { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
+  { to: "/settings", label: "Settings", icon: <Settings />, permission: P.settingsWrite },
 ];
 
 function Sidebar() {
   const { logout } = useAuth0();
   const { data: me } = useMe();
+  const { appName } = useSiteBranding();
   const items = NAV.filter(
-    (n) =>
-      !n.permission || me?.portalPermissions.includes(n.permission) || (n.ownerOk && me?.groups.some((g) => g.isOwner)),
+    (n) => !n.permission || me?.portalPermissions.includes(n.permission) || (me && n.also?.(me)),
   );
   const link = (n: NavItem, compact = false) => (
     <Link
@@ -175,9 +223,12 @@ function Sidebar() {
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex items-center gap-2 px-5 py-5">
           <Logo className="h-7 w-7" />
-          <span className="font-semibold text-slate-900">{BRANDING.appName}</span>
+          <span className="font-semibold text-slate-900">{appName}</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">{items.map((n) => link(n))}</nav>
+        <p className="px-5 pb-2 text-xs text-slate-400" title="The version of this site">
+          Version {VERSION}
+        </p>
         {me && (
           <div className="flex items-center gap-2.5 border-t border-slate-200 px-4 py-3">
             <Avatar src={me.picture} label={me.email ?? "?"} />
@@ -201,7 +252,8 @@ function Sidebar() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white lg:hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <span className="flex items-center gap-2 font-semibold text-slate-900">
-            <Logo className="h-5 w-5" /> {BRANDING.appName}
+            <Logo className="h-5 w-5" /> {appName}
+            <span className="text-xs font-normal text-slate-400">{VERSION}</span>
           </span>
           <button
             type="button"

@@ -7,19 +7,44 @@ import { HTTPException } from "hono/http-exception";
 // `Env` (Worker bindings) is the global type generated from cloudflare.config.ts into .cloudflare/types.
 
 export type Scope = { value: string; description?: string };
-export type ResourceServer = { id: string; name: string; identifier: string; scopes?: Scope[]; is_system?: boolean };
+export type ResourceServer = {
+  id: string;
+  name: string;
+  identifier: string;
+  scopes?: Scope[];
+  is_system?: boolean;
+  /** Seconds an access token for this API lasts. */
+  token_lifetime?: number;
+  /**
+   * Which clients may get this API's tokens. For people: "allow_all" (any client of the tenant,
+   * Auth0's default) or "require_client_grant" (only clients holding a user grant here).
+   */
+  subject_type_authorization?: { user?: { policy?: string }; client?: { policy?: string } };
+};
 export type Client = {
   client_id: string;
   name: string;
   description?: string;
   app_type?: string;
+  token_endpoint_auth_method?: string;
+  grant_types?: string[];
   callbacks?: string[];
   allowed_logout_urls?: string[];
   client_metadata?: Record<string, string>;
   logo_uri?: string;
 };
-/** Lets a machine client get access tokens for one API, with these scopes (client-credentials grant). */
-export type ClientGrant = { id: string; client_id: string; audience: string; scope: string[] };
+/**
+ * Lets a client get access tokens for one API, with these scopes: as itself with the
+ * client-credentials grant (subject_type "client", also when Auth0 leaves the field out), or for
+ * the person signed in to it ("user"). A client can hold one of each on an API.
+ */
+export type ClientGrant = {
+  id: string;
+  client_id: string;
+  audience: string;
+  scope: string[];
+  subject_type?: "client" | "user";
+};
 export type Role = { id: string; name: string; description?: string };
 export type RolePermission = { permission_name: string; resource_server_identifier: string; description?: string };
 export type User = {
@@ -32,7 +57,7 @@ export type User = {
   last_login?: string;
   logins_count?: number;
   created_at?: string;
-  app_metadata?: { groups?: string[]; apps?: string[] };
+  app_metadata?: { groups?: string[]; apps?: string[]; activated?: boolean };
   identities?: Identity[];
 };
 /** One sign-in method of a user. identities[0] is the primary account's own. */
@@ -51,6 +76,8 @@ export type LogEvent = {
   description?: string;
   client_id?: string;
   client_name?: string;
+  /** For a token exchange: the API the token is for. */
+  audience?: string;
   connection?: string;
   ip?: string;
   user_id?: string;
@@ -148,7 +175,7 @@ export class Auth0 {
   resourceServers = () => this.cachedAll<ResourceServer>("resource-servers", "resource_servers");
   clients = () =>
     this.cachedAll<Client>(
-      "clients?fields=client_id,name,description,app_type,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
+      "clients?fields=client_id,name,description,app_type,token_endpoint_auth_method,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
       "clients",
     );
 
@@ -217,6 +244,13 @@ export class Auth0 {
       `logs?${new URLSearchParams({ q: `client_id:"${clientId}"`, per_page: String(take), page: "0", sort: "date:-1" })}`,
     );
 
+  /** The oldest log event Auth0 still keeps, or undefined when there is none. */
+  oldestLog = async () =>
+    (await this.call<LogEvent[]>("GET", "logs?per_page=1&page=0&sort=date:1"))[0] as LogEvent | undefined;
+  /** Up to 100 log events after the one with this id, oldest first (Auth0's checkpoint paging). */
+  logsAfter = (logId: string) =>
+    this.call<LogEvent[]>("GET", `logs?${new URLSearchParams({ from: logId, take: "100" })}`);
+
   /** Signs the user out everywhere: ends Auth0 sessions and revokes refresh tokens. */
   async revokeSessions(id: string) {
     const path = `users/${encodeURIComponent(id)}`;
@@ -231,7 +265,7 @@ export class Auth0 {
     return errors;
   }
 
-  async searchUsers(q: string, page: number) {
+  async searchUsers(q: string, page: number, opts: { undecidedSince?: string | null } = {}) {
     const query = q.trim() ? `email:*${escapeLucene(q.trim())}* OR name:*${escapeLucene(q.trim())}*` : "";
     const params = new URLSearchParams({
       search_engine: "v3",
@@ -239,9 +273,14 @@ export class Auth0 {
       page: String(page),
       include_totals: "true",
       sort: "email:1",
-      fields: "user_id,email,name,picture,blocked,last_login,logins_count,app_metadata",
+      fields: "user_id,email,email_verified,name,picture,blocked,last_login,logins_count,created_at,app_metadata",
     });
-    if (query) params.set("q", query);
+    // Accounts nobody decided on, made since approval was turned on: the ones that may be waiting.
+    const undecided = opts.undecidedSince
+      ? `created_at:[${opts.undecidedSince} TO *] AND NOT _exists_:app_metadata.activated`
+      : "";
+    const both = [query && `(${query})`, undecided].filter(Boolean).join(" AND ");
+    if (both) params.set("q", both);
     return this.call<{ users: User[]; total: number }>("GET", `users?${params}`);
   }
 

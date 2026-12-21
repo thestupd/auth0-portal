@@ -20,7 +20,8 @@ database, `npm install && npm run check` is enough.
 1. Branch from `main`.
 2. Keep the change focused: one fix or feature per pull request.
 3. Add or update unit tests (`src/**/*.test.ts`, Vitest). Decision logic belongs in pure functions
-   (`src/api/policy.ts`) so it can be tested without Auth0.
+   (`src/api/policy.ts`) so it can be tested without Auth0. A change to routes that talk to Auth0 belongs in
+   `src/api/clients.flow.test.ts` too, which runs the API against an in-memory stand-in for Auth0.
 4. Run `npm run check` (Biome, TypeScript, tests). CI runs the same checks.
 5. Update the README when you change behavior, settings or the API.
 6. Nothing deployment-specific goes in the code: new settings are environment variables, documented in

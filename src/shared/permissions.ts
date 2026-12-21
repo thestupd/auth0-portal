@@ -15,6 +15,7 @@ export const P = {
   applicationsRead: "applications:read",
   applicationsWrite: "applications:write",
   auditRead: "audit:read",
+  settingsWrite: "settings:write",
 } as const;
 
 export type PortalPermission = (typeof P)[keyof typeof P];
@@ -30,6 +31,7 @@ export const PORTAL_PERMISSIONS: { value: PortalPermission; description: string 
   { value: P.applicationsRead, description: "View applications and their permissions" },
   { value: P.applicationsWrite, description: "Create, edit and delete applications and their permissions" },
   { value: P.auditRead, description: "View the audit log" },
+  { value: P.settingsWrite, description: "Change portal settings, such as what members may do themselves" },
 ];
 
 /** Every application has this permission; holding it (through any role) is what allows signing in. */

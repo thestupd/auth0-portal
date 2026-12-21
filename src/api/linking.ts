@@ -2,8 +2,8 @@
  * Account linking: one person, several sign-in methods (Google, password, ...) on one Auth0 user.
  *
  * Auth0 does the linking itself; the portal's part is the data it keys by user id. When account B is
- * linked into A, B's user id stops existing, so B's group memberships and direct roles move to A
- * (the longer end date wins, owner if either was) and A is reconciled.
+ * linked into A, B's user id stops existing, so B's group memberships, direct roles and application
+ * ownerships move to A (the longer end date wins, owner if either was) and A is reconciled.
  *
  * Links happen two ways: the login action links a new sign-in method on first use when both
  * accounts have a verified email (auth0/actions/rbac-claims.js), and administrators link from the
@@ -11,12 +11,12 @@
  */
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
-import { groupMembers, userRoles } from "../db";
+import { applicationOwners, groupMembers, userRoles } from "../db";
 import type { Auth0, User } from "./auth0";
 import { laterExpiry, linkProblem, splitUserId } from "./policy";
 import { reconcileUser } from "./reconcile";
 
-/** Moves every membership and direct role of `fromId` to `toId`. Returns what moved. */
+/** Moves every membership, direct role and application ownership of `fromId` to `toId`. Returns what moved. */
 export async function mergeUserData(db: Db, fromId: string, toId: string) {
   const [fromMembers, toMembers, fromRoles, toRoles] = await db.batch([
     db.select().from(groupMembers).where(eq(groupMembers.userId, fromId)),
@@ -24,6 +24,18 @@ export async function mergeUserData(db: Db, fromId: string, toId: string) {
     db.select().from(userRoles).where(eq(userRoles.userId, fromId)),
     db.select().from(userRoles).where(eq(userRoles.userId, toId)),
   ]);
+  // Application ownerships have nothing to merge: they move as they are.
+  const owned = await db.select().from(applicationOwners).where(eq(applicationOwners.userId, fromId));
+  if (owned.length)
+    await db.batch([
+      db.delete(applicationOwners).where(eq(applicationOwners.userId, fromId)),
+      ...owned.map((o) =>
+        db
+          .insert(applicationOwners)
+          .values({ appKey: o.appKey, userId: toId, addedAt: o.addedAt })
+          .onConflictDoNothing(),
+      ),
+    ]);
   if (!fromMembers.length && !fromRoles.length) return { groups: 0, roles: 0 };
   const memberOf = new Map(toMembers.map((m) => [m.groupId, m]));
   const roleOf = new Map(toRoles.map((r) => [r.roleId, r]));

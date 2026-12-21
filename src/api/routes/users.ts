@@ -1,26 +1,40 @@
 import { and, asc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
-import { groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
+import { accessRequests, applicationOwners, groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
 import { P } from "../../shared/permissions";
 import { audit } from "../audit";
-import type { LogEvent } from "../auth0";
+import type { LogEvent, User } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
+import { assertMayGrantRoles } from "../grants";
 import { LinkError, linkAccounts } from "../linking";
-import { parseExpiry } from "../policy";
+import { type ActivationRules, activationState, parseExpiry } from "../policy";
+import { activationRules } from "../portal-settings";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
+import { ADMIN_ROLE } from "../role-ops";
 import { bad, bool, jsonBody, str, strList } from "../validate";
-import { ADMIN_ROLE } from "./roles";
 
 const route = new Hono<AppEnv>();
+
+const stateOf = (u: User, rules: ActivationRules) =>
+  activationState(
+    { activated: u.app_metadata?.activated, createdAt: u.created_at, email: u.email, emailVerified: u.email_verified },
+    rules,
+  );
 
 route.get("/", requirePermission(P.usersRead), async (c) => {
   const q = c.req.query("q") ?? "";
   const page = Math.max(0, Number(c.req.query("page") ?? 0) || 0);
-  const res = await c.get("auth0").searchUsers(q, page);
+  const rules = await activationRules(c.get("db"));
+  // ?pending=1: accounts that may be waiting for approval (the page still says which really are).
+  const pending = c.req.query("pending") === "1" && Boolean(rules.since);
+  const res = await c.get("auth0").searchUsers(q, page, { undecidedSince: pending ? rules.since : null });
   return c.json({
     total: res.total,
     page,
+    /** Whether new accounts need approval: the list then shows who waits. */
+    activationRequired: Boolean(rules.since),
     users: res.users.map((u) => ({
+      activation: stateOf(u, rules),
       userId: u.user_id,
       email: u.email ?? null,
       name: u.name ?? null,
@@ -90,6 +104,8 @@ export async function userAccess(c: Context<AppEnv>, userId: string, { full = tr
     name: user.name ?? null,
     picture: user.picture ?? null,
     blocked: Boolean(user.blocked),
+    /** "active", "pending" (waits for approval) or "deactivated"; always "active" while approval is off. */
+    activation: stateOf(user, await activationRules(db)),
     lastLogin: user.last_login ?? null,
     createdAt: user.created_at ?? null,
     connection: user.identities?.[0]?.connection ?? null,
@@ -122,6 +138,24 @@ export async function userAccess(c: Context<AppEnv>, userId: string, { full = tr
 }
 
 route.get("/:id", requirePermission(P.usersRead), async (c) => c.json(await userAccess(c, c.req.param("id"))));
+
+/**
+ * Activates or deactivates an account (body: { active }). Only means something while the portal's
+ * settings require approval: a deactivated account cannot sign in anywhere (src/api/activation.ts).
+ */
+route.put("/:id/activation", requirePermission(P.usersWrite), async (c) => {
+  const id = c.req.param("id");
+  const active = bool(await jsonBody(c), "active") ?? bad("active is required");
+  if (!active && id === c.get("caller").sub) bad("You cannot deactivate yourself");
+  if (!(await activationRules(c.get("db"))).since)
+    bad("Accounts need no approval: turn that on in Settings first, or block the user instead");
+  // Auth0 merges app_metadata, so groups and apps stay as they are.
+  await c.get("auth0").call("PATCH", `users/${encodeURIComponent(id)}`, { app_metadata: { activated: active } });
+  // Deactivating also signs them out, so sessions and refresh tokens they already have stop working.
+  const problems = active ? [] : await c.get("auth0").revokeSessions(id);
+  await audit(c, active ? "user.activate" : "user.deactivate", "user", id, problems.length ? { problems } : undefined);
+  return c.json(await userAccess(c, id));
+});
 
 route.patch("/:id", requirePermission(P.usersWrite), async (c) => {
   const id = c.req.param("id");
@@ -161,6 +195,15 @@ route.put("/:id/roles", requirePermission(P.rolesAssign), async (c) => {
     }
   };
   const next = roleIds.map((roleId) => ({ userId: id, roleId, expiresAt: expiryOf(roleId) }));
+  // New grants, and existing ones made to last longer, may only pass on portal permissions the caller holds.
+  const longer = (roleId: string, to: string | null) => {
+    const from = prevExpiry.get(roleId) ?? null;
+    return from !== null && (to === null || to > from);
+  };
+  await assertMayGrantRoles(
+    c,
+    next.filter((v) => !before.includes(v.roleId) || longer(v.roleId, v.expiresAt)).map((v) => v.roleId),
+  );
   await db.batch([
     db.delete(userRoles).where(eq(userRoles.userId, id)),
     ...next.map((v) => db.insert(userRoles).values(v)),
@@ -227,8 +270,8 @@ route.post("/:id/sync", requirePermission(P.rolesAssign), async (c) => {
 });
 
 /**
- * Offboarding in one step: removes every group membership, direct role and pending
- * invite, syncs Auth0 (no roles, no apps), blocks the account and signs it out of
+ * Offboarding in one step: removes every group membership, direct role, application
+ * ownership and pending invite, syncs Auth0 (no roles, no apps), blocks the account and signs it out of
  * every session. Each step's outcome is returned and audited.
  */
 route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), async (c) => {
@@ -245,9 +288,15 @@ route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), asyn
       bad("This is the only administrator. Make someone else administrator first.");
   }
 
-  const [memberships, grants] = await db.batch([
+  const [memberships, grants, owned] = await db.batch([
     db.delete(groupMembers).where(eq(groupMembers.userId, id)).returning({ groupId: groupMembers.groupId }),
     db.delete(userRoles).where(eq(userRoles.userId, id)).returning({ roleId: userRoles.roleId }),
+    db
+      .delete(applicationOwners)
+      .where(eq(applicationOwners.userId, id))
+      .returning({ appKey: applicationOwners.appKey }),
+    // What they asked for and never got an answer to.
+    db.delete(accessRequests).where(and(eq(accessRequests.requesterId, id), eq(accessRequests.status, "pending"))),
   ]);
   const invited = user.email
     ? await db
@@ -271,6 +320,7 @@ route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), asyn
     email: user.email ?? null,
     groups: memberships.map((m) => m.groupId),
     roles: grants.map((g) => g.roleId),
+    ownedApplications: owned.map((o) => o.appKey),
     invites: invited.length,
     problems,
   });

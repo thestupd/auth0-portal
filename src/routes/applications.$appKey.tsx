@@ -1,7 +1,7 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Eye, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ServiceAccounts } from "@/components/service-accounts";
+import { ApiAccess, Clients, ExternalAccess } from "@/components/service-accounts";
 import {
   type Activity,
   ActivityList,
@@ -16,24 +16,47 @@ import {
   Page,
   PageSkeleton,
   SaveBar,
+  Select,
   Table,
   Td,
   Textarea,
   useConfirm,
 } from "@/components/ui";
-import { type Application, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import {
+  type Application,
+  type AppOwner,
+  type AppRole,
+  CLIENT_TYPE_LABEL,
+  type ClientType,
+  SIGN_IN_TYPES,
+  useAction,
+  useGet,
+} from "@/lib/api";
+import { Guard, managesApp, useCan, useMe, viewsApp } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/applications/$appKey")({
-  component: () => (
-    <Guard allowed={hasPermission(P.applicationsRead)}>
-      <AppPage />
-    </Guard>
-  ),
+  component: Guarded,
 });
 
-type Form = { name: string; description: string; launchUrl: string; callbacks: string; logoutUrls: string };
+/** For applications:read, and for the application's owner. */
+function Guarded() {
+  const { appKey } = Route.useParams();
+  return (
+    <Guard allowed={viewsApp(appKey)}>
+      <AppPage />
+    </Guard>
+  );
+}
+
+type Form = {
+  name: string;
+  description: string;
+  launchUrl: string;
+  callbacks: string;
+  logoutUrls: string;
+  clientType: ClientType;
+};
 const lines = (s: string) =>
   s
     .split("\n")
@@ -45,11 +68,13 @@ const toForm = (a: Application): Form => ({
   launchUrl: a.client?.launchUrl ?? "",
   callbacks: (a.client?.callbacks ?? []).join("\n"),
   logoutUrls: (a.client?.logoutUrls ?? []).join("\n"),
+  clientType: a.client?.type ?? "web",
 });
 
 function AppPage() {
   const { appKey } = Route.useParams();
   const can = useCan();
+  const { data: me } = useMe();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const path = `/applications/${appKey}`;
@@ -80,7 +105,9 @@ function AppPage() {
         <ErrorNote error={error} />
       </Page>
     );
-  const editable = can(P.applicationsWrite);
+  // The owner manages their application as applications:write does every one; only deleting it is not theirs.
+  const editable = Boolean(me && managesApp(appKey)(me));
+  const deletable = can(P.applicationsWrite);
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(app));
   const body = (createClient = false) => ({
     name: form.name,
@@ -88,6 +115,7 @@ function AppPage() {
     launchUrl: form.launchUrl,
     callbacks: lines(form.callbacks),
     logoutUrls: lines(form.logoutUrls),
+    clientType: form.clientType,
     createClient,
   });
 
@@ -102,7 +130,7 @@ function AppPage() {
       }
       description={<code className="font-mono text-xs">{app.audience}</code>}
       actions={
-        editable &&
+        deletable &&
         !app.builtIn && (
           <Button
             variant="secondary"
@@ -113,7 +141,7 @@ function AppPage() {
                 await confirm({
                   title: `Delete ${app.name}?`,
                   description:
-                    "Its permissions are removed from every role, its sign-in client is deleted, and nobody can sign in to it through Auth0.",
+                    "Its own roles are deleted, its permissions are removed from every other role, its sign-in client is deleted, and nobody can sign in to it through Auth0.",
                   confirmLabel: "Delete application",
                   danger: true,
                 })
@@ -227,7 +255,29 @@ function AppPage() {
               <dd>
                 <CopyValue value={app.client.clientId} />
               </dd>
-              {editable && (
+              <dt className="text-slate-500">Type</dt>
+              <dd>
+                <Select
+                  className="max-w-md"
+                  value={form.clientType}
+                  disabled={!editable}
+                  onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
+                >
+                  {SIGN_IN_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {CLIENT_TYPE_LABEL[t]}
+                    </option>
+                  ))}
+                </Select>
+                {form.clientType !== "web" && (
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Signs in with PKCE and no secret. It can act for its signed-in users, and cannot call anything as
+                    itself.
+                    {form.clientType === "spa" && " The origins of the callback URLs are allowed to ask for tokens."}
+                  </p>
+                )}
+              </dd>
+              {editable && app.client.type === "web" && (
                 <>
                   <dt className="text-slate-500">Client secret</dt>
                   <dd>
@@ -275,16 +325,37 @@ function AppPage() {
                 This application has no sign-in client. Add one if people sign in to it through Auth0.
               </p>
               {editable && (
-                <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate(body(true))}>
-                  Create sign-in client
-                </Button>
+                <span className="flex flex-wrap items-center gap-2">
+                  <Select
+                    aria-label="Client type"
+                    value={form.clientType}
+                    onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
+                  >
+                    {SIGN_IN_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {CLIENT_TYPE_LABEL[t]}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate(body(true))}>
+                    Create sign-in client
+                  </Button>
+                </span>
               )}
             </div>
           </Card>
         )
       )}
 
-      <ServiceAccounts app={app} />
+      {!app.builtIn && <Owner path={path} />}
+
+      {!app.builtIn && <AppRoles path={path} appKey={app.key} editable={editable} />}
+
+      <Clients app={app} />
+
+      {!app.builtIn && <ApiAccess app={app} />}
+
+      {!app.builtIn && <ExternalAccess app={app} />}
 
       {app.client && can(P.usersRead) && <AppActivity path={path} />}
 
@@ -335,6 +406,175 @@ function AppPage() {
         </Field>
       </FormDialog>
     </Page>
+  );
+}
+
+/** The one person who gives this application's roles to groups and users. */
+function Owner({ path }: { path: string }) {
+  const can = useCan();
+  const confirm = useConfirm();
+  const { data: owner, error, isLoading } = useGet<AppOwner | null>(`${path}/owner`);
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const set = useAction((api, v: string) => api(`${path}/owner`, { method: "PUT", body: { email: v } }), {
+    success: (_, v) => `${v} is now the owner`,
+  });
+  const remove = useAction((api) => api(`${path}/owner`, { method: "DELETE" }), { success: "Owner removed" });
+  // An owner cannot give their application away: naming the owner is for applications:write.
+  const manage = can(P.applicationsWrite);
+  const close = () => {
+    setOpen(false);
+    setEmail("");
+  };
+  return (
+    <Card
+      title="Owner"
+      description="The owner manages this application, its permissions and its roles, and gives those roles to groups and users. One owner per application."
+      actions={
+        manage && (
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+            {owner ? "Change owner" : "Set owner"}
+          </Button>
+        )
+      }
+    >
+      <ErrorNote error={error} />
+      {owner ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            <span className="font-medium text-slate-900">{owner.name ?? owner.email ?? owner.userId}</span>
+            {owner.name && owner.email && <span className="ml-2 text-slate-500">{owner.email}</span>}
+          </span>
+          {manage && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-red-700"
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: "Remove the owner?",
+                    description:
+                      "Roles they gave stay. Until there is a new owner, only people with applications:write manage this application and its roles.",
+                    confirmLabel: "Remove owner",
+                    danger: true,
+                  })
+                )
+                  remove.mutate();
+              }}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      ) : (
+        !isLoading && (
+          <p className="text-sm text-slate-500">
+            No owner. Only people with the applications:write permission manage this application and its roles.
+          </p>
+        )
+      )}
+
+      <FormDialog
+        open={open}
+        onClose={close}
+        title={owner ? "Change owner" : "Set owner"}
+        description={owner ? "The new owner takes the place of the current one." : undefined}
+        submitLabel="Save"
+        submitting={set.isPending}
+        onSubmit={() => set.mutate(email.trim(), { onSuccess: close })}
+      >
+        <Field label="Email" hint="They must have signed in once with this address.">
+          <Input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="person@example.com"
+            required
+            autoFocus
+          />
+        </Field>
+      </FormDialog>
+    </Card>
+  );
+}
+
+/** The application's own roles; each role's page is where its permissions are chosen and it is given out. */
+function AppRoles({ path, appKey, editable }: { path: string; appKey: string; editable: boolean }) {
+  const navigate = useNavigate();
+  const { data, error, isLoading } = useGet<AppRole[]>(`${path}/roles`);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", description: "" });
+  const create = useAction((api, body: typeof form) => api<{ id: string }>(`${path}/roles`, { method: "POST", body }), {
+    success: (_, v) => `Role ${v.name} created`,
+  });
+  const close = () => {
+    setOpen(false);
+    setForm({ name: "", description: "" });
+  };
+  return (
+    <Card
+      flush
+      title={`Roles · ${data?.length ?? 0}`}
+      description="Roles of this application: each bundles some of its permissions. Open a role to choose them and to give it to a group or a user."
+      actions={
+        editable && (
+          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>
+            New role
+          </Button>
+        )
+      }
+    >
+      <ErrorNote error={error} />
+      <Table
+        head={["Role", "Description"]}
+        loading={isLoading}
+        empty={<p className="px-5 py-6 text-sm text-slate-500">This application has no roles yet.</p>}
+      >
+        {data?.map((r) => (
+          <tr key={r.id}>
+            <Td>
+              <Link
+                to="/applications/$appKey/roles/$roleId"
+                params={{ appKey, roleId: r.id }}
+                className="font-medium hover:underline"
+              >
+                {r.name}
+              </Link>
+            </Td>
+            <Td className="text-slate-600">{r.description}</Td>
+          </tr>
+        ))}
+      </Table>
+
+      <FormDialog
+        open={open}
+        onClose={close}
+        title="New role"
+        description="You'll choose its permissions next."
+        submitLabel="Create role"
+        submitting={create.isPending}
+        onSubmit={() =>
+          create.mutate(form, {
+            onSuccess: (r) => {
+              close();
+              navigate({ to: "/applications/$appKey/roles/$roleId", params: { appKey, roleId: r.id } });
+            },
+          })
+        }
+      >
+        <Field label="Name" hint="Unique across all applications, e.g. Grafana Viewer.">
+          <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus />
+        </Field>
+        <Field label="Description">
+          <Input
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            placeholder="Optional"
+          />
+        </Field>
+      </FormDialog>
+    </Card>
   );
 }
 
