@@ -124,6 +124,24 @@ for a minute), and each decision in the user's `app_metadata.activated`. If Auth
 none are cached, sign-in goes on. The action needs its newest code and the `read:clients` scope: both arrive
 with the next Auth0 setup (hourly job after a deploy, or `npm run bootstrap`).
 
+**Machine tokens and the Dashboard.** Every token a service account gets for one of your applications counts
+toward Auth0's monthly machine-token quota (1,000 on the free plan), shared by the whole tenant; once it is used
+up Auth0 refuses more until the next month. Tokens for Auth0's own Management API, which the portal and the
+login action use, do not count, and neither does anyone signing in. Two settings (_Machine tokens_):
+
+- _Application token lifetime_: how long an access token for an application's API lasts, 7 days unless changed
+  (1 to 30). A caller that reuses its token until it runs out then needs about four a month. The price: a
+  permission taken from a service account or a person keeps working in tokens already issued, for up to that
+  long. It applies to every application's API, now and hourly; the portal's own API keeps its 15 minutes.
+- _Monthly machine-token quota_: what your plan allows. Auth0 does not report it, so the Dashboard uses this.
+
+The **Dashboard** (`audit:read`) shows the month's machine tokens against the quota and where the month is
+heading, who used them, machine tokens and sign-ins per day for 30 days, and the site's totals. Auth0 offers no
+usage figure and keeps its logs only briefly (a day on the free plan), so the hourly job reads the logs since it
+last looked and keeps its own daily counts (`src/api/usage.ts`). Counting starts with the first run, so the
+month it starts in is undercounted, and a Worker that could not run for longer than Auth0 keeps logs misses that
+gap. _Count now_ reads the logs at once.
+
 **Access requests.** With the switch on, an application's owner marks which of its roles people can ask for (the
 role's page). Anyone signed in then asks under **Requests**, with a reason, for:
 

@@ -148,6 +148,46 @@ function Settings() {
         </Card>
 
         <Card
+          title="Machine tokens"
+          description="Auth0 allows a limited number of machine tokens a month, shared by every service account. The Dashboard shows how many are used."
+        >
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label="Application token lifetime (days)"
+              hint="How long an access token for an application lasts, 1 to 30. Longer means callers that reuse their token need fewer; a permission taken away keeps working until the token runs out. Applies to every application, not the portal itself."
+            >
+              <Input
+                type="number"
+                min={1}
+                max={30}
+                className="block max-w-28"
+                value={form.tokenLifetimeDays}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    tokenLifetimeDays: Math.min(30, Math.max(1, Math.round(Number(e.target.value)) || 1)),
+                  })
+                }
+              />
+            </Field>
+            <Field
+              label="Monthly machine-token quota"
+              hint="What your Auth0 plan allows (1,000 on the free plan). Auth0 does not report it, so enter it here for the Dashboard."
+            >
+              <Input
+                type="number"
+                min={1}
+                className="block max-w-40"
+                value={form.m2mMonthlyQuota}
+                onChange={(e) =>
+                  setForm({ ...form, m2mMonthlyQuota: Math.max(1, Math.round(Number(e.target.value)) || 1) })
+                }
+              />
+            </Field>
+          </div>
+        </Card>
+
+        <Card
           title="Site name and branding"
           description="Leave a field empty to use the default this deployment was built with, shown in grey."
         >

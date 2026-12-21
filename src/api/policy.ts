@@ -264,6 +264,13 @@ export type PortalSettings = {
   activationRequired: boolean;
   /** Email domains whose verified accounts are activated without anyone approving, e.g. ["acme.com"]. */
   autoActivateDomains: string[];
+  /**
+   * How long an access token for an application's API lasts, in days. Longer means fewer machine
+   * tokens used; a permission taken away takes this long, at most, to stop working.
+   */
+  tokenLifetimeDays: number;
+  /** The tenant's monthly machine-token quota at Auth0, for the dashboard (Auth0 does not report it). */
+  m2mMonthlyQuota: number;
 };
 
 /** Everything off until an administrator turns it on. */
@@ -275,7 +282,13 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   accessRequests: false,
   activationRequired: false,
   autoActivateDomains: [],
+  tokenLifetimeDays: 7,
+  m2mMonthlyQuota: 1000,
 };
+
+/** Auth0 allows an API's tokens at most 30 days. */
+export const TOKEN_LIFETIME_MAX_DAYS = 30;
+const QUOTA_MAX = 100_000_000;
 
 /** Rows of the settings table these are kept in. */
 export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
@@ -286,9 +299,15 @@ export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
   accessRequests: "ACCESS_REQUESTS",
   activationRequired: "ACTIVATION_REQUIRED",
   autoActivateDomains: "AUTO_ACTIVATE_DOMAINS",
+  tokenLifetimeDays: "TOKEN_LIFETIME_DAYS",
+  m2mMonthlyQuota: "M2M_MONTHLY_QUOTA",
 };
 
 const LIMIT_MAX = 100;
+const wholeFrom = (raw: string | undefined, max: number, fallback: number) => {
+  const n = Number(raw);
+  return raw !== undefined && Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
+};
 const limitFrom = (raw: string | undefined, fallback: number) => {
   const n = Number(raw);
   return raw !== undefined && Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? n : fallback;
@@ -306,6 +325,8 @@ export function portalSettingsFrom(stored: Record<string, string | undefined>): 
     accessRequests: stored[k.accessRequests] === "true",
     activationRequired: stored[k.activationRequired] === "true",
     autoActivateDomains: (stored[k.autoActivateDomains] ?? "").split(",").filter(Boolean),
+    tokenLifetimeDays: wholeFrom(stored[k.tokenLifetimeDays], TOKEN_LIFETIME_MAX_DAYS, d.tokenLifetimeDays),
+    m2mMonthlyQuota: wholeFrom(stored[k.m2mMonthlyQuota], QUOTA_MAX, d.m2mMonthlyQuota),
   };
 }
 
@@ -322,6 +343,16 @@ export function parsePortalSettings(body: Record<string, unknown>): Partial<Port
     if (v === undefined) continue;
     if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > LIMIT_MAX)
       throw new Error(`${key} must be a whole number from 1 to ${LIMIT_MAX}`);
+    out[key] = v;
+  }
+  for (const [key, max] of [
+    ["tokenLifetimeDays", TOKEN_LIFETIME_MAX_DAYS],
+    ["m2mMonthlyQuota", QUOTA_MAX],
+  ] as const) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max)
+      throw new Error(`${key} must be a whole number from 1 to ${max}`);
     out[key] = v;
   }
   if (body.autoActivateDomains !== undefined) out.autoActivateDomains = parseDomains(body.autoActivateDomains);
@@ -397,6 +428,51 @@ export function selfServiceProblem(input: {
   if (input.owned >= input.limit)
     return `You already own ${input.owned} ${input.what}, the most a member can create (${input.limit})`;
   return null;
+}
+
+// --- usage: what the dashboard counts from Auth0's logs ---
+
+export type UsageMetric = "m2m" | "m2m_internal" | "m2m_failed" | "login" | "login_failed" | "signup";
+
+/**
+ * What a log event counts as, or null when it is not counted. A machine token (client-credentials
+ * exchange) counts toward Auth0's monthly quota only when it is for one of the tenant's own APIs:
+ * tokens for Auth0's own (the Management API, used by the portal and the login action) do not.
+ * `internalClients` are the portal's own machine clients, for events that name no audience.
+ */
+export function usageMetric(
+  event: { type: string; audience?: string; client_id?: string },
+  tenantDomains: readonly string[],
+  internalClients: readonly string[],
+): UsageMetric | null {
+  switch (event.type) {
+    case "seccft": {
+      const internal = event.audience
+        ? tenantDomains.some((d) => d && event.audience?.startsWith(`https://${d}/`))
+        : internalClients.includes(event.client_id ?? "");
+      return internal ? "m2m_internal" : "m2m";
+    }
+    case "feccft":
+      return "m2m_failed";
+    case "s":
+      return "login";
+    case "f":
+    case "fp":
+    case "fu":
+      return "login_failed";
+    case "ss":
+      return "signup";
+    default:
+      return null;
+  }
+}
+
+/** Where the month is heading: the count so far, carried at the same daily rate to its last day. */
+export function projectMonth(used: number, now: Date): number {
+  const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+  // The part of the month gone by, in days and fractions, never less than an hour.
+  const gone = Math.max(1 / 24, now.getUTCDate() - 1 + (now.getUTCHours() * 60 + now.getUTCMinutes()) / 1440);
+  return Math.round((used / gone) * days);
 }
 
 // --- access requests ---

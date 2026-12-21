@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuditRouteImport } from './routes/audit'
+import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ApplicationsIndexRouteImport } from './routes/applications.index'
@@ -31,6 +32,11 @@ const IndexRoute = IndexRouteImport.update({
 const AuditRoute = AuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RequestsRoute = RequestsRouteImport.update({
@@ -93,6 +99,7 @@ const ApplicationsAppKeyRolesRoleIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/dashboard': typeof DashboardRoute
   '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
@@ -108,6 +115,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/dashboard': typeof DashboardRoute
   '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
@@ -124,6 +132,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/dashboard': typeof DashboardRoute
   '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
@@ -141,6 +150,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/audit'
+    | '/dashboard'
     | '/requests'
     | '/settings'
     | '/applications/$appKey'
@@ -156,6 +166,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/audit'
+    | '/dashboard'
     | '/requests'
     | '/settings'
     | '/applications/$appKey'
@@ -171,6 +182,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/audit'
+    | '/dashboard'
     | '/requests'
     | '/settings'
     | '/applications/$appKey'
@@ -187,6 +199,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuditRoute: typeof AuditRoute
+  DashboardRoute: typeof DashboardRoute
   RequestsRoute: typeof RequestsRoute
   SettingsRoute: typeof SettingsRoute
   ApplicationsAppKeyRoute: typeof ApplicationsAppKeyRoute
@@ -214,6 +227,13 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/audit'
       preLoaderRoute: typeof AuditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/requests': {
@@ -299,6 +319,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuditRoute: AuditRoute,
+  DashboardRoute: DashboardRoute,
   RequestsRoute: RequestsRoute,
   SettingsRoute: SettingsRoute,
   ApplicationsAppKeyRoute: ApplicationsAppKeyRoute,

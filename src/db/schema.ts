@@ -185,3 +185,23 @@ export const settings = sqliteTable("settings", {
   value: text().notNull(),
   updatedAt: text("updated_at").notNull().default(now),
 });
+
+/**
+ * Counts of what happened in Auth0, per day (UTC), gathered from its logs by the hourly job
+ * (src/api/usage.ts). Auth0 keeps logs for a short time only (a day on the free plan) and does not
+ * report how much of the monthly machine-token quota is used, so the portal keeps its own tally.
+ * `metric`: m2m (machine tokens that count toward the quota), m2m_internal (tokens for Auth0's own
+ * APIs, which do not), m2m_failed, login, login_failed, signup. `key` is the Auth0 client.
+ */
+export const usageDaily = sqliteTable(
+  "usage_daily",
+  {
+    day: text().notNull(),
+    metric: text().notNull(),
+    key: text().notNull(),
+    /** The client's name when last seen, so a deleted client still reads. */
+    label: text().notNull().default(""),
+    count: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.metric, t.key] }), index("usage_daily_metric_idx").on(t.metric, t.day)],
+);

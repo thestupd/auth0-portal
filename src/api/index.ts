@@ -18,6 +18,7 @@ import groups from "./routes/groups";
 import requests from "./routes/requests";
 import roles from "./routes/roles";
 import users, { userAccess } from "./routes/users";
+import { applyTokenLifetime, collectUsage, dashboard } from "./usage";
 
 const api = new Hono<AppEnv>().basePath("/api");
 
@@ -151,6 +152,13 @@ api.put("/settings", requirePermission(P.settingsWrite), async (c) => {
   await settingsChanged(c.env.DB);
   const { brandingDefaults: __, ...after } = await settingsView(db);
   await audit(c, "settings.update", "system", "settings", { from: before, to: after });
+  // A new token lifetime goes to every application's API now.
+  if (patch.tokenLifetimeDays !== undefined && patch.tokenLifetimeDays !== before.tokenLifetimeDays)
+    await applyTokenLifetime(db, c.get("auth0"), c.env).catch((e) => {
+      throw new HTTPException(502, {
+        message: `Saved, but Auth0 could not be given the new token lifetime. It is applied again within the hour. (${e instanceof Error ? e.message : e})`,
+      });
+    });
   // The login action decides at sign-in, so it has to know. Saved either way; say so if it failed.
   if (patch.activationRequired !== undefined || patch.autoActivateDomains !== undefined)
     await pushActivationRules(db, c.get("auth0")).catch((e) => {
@@ -174,6 +182,17 @@ api.put("/settings", requirePermission(P.settingsWrite), async (c) => {
     }
   }
   return c.json({ ...after, brandingDefaults: BRANDING });
+});
+
+/** Usage and quotas (src/api/usage.ts). */
+api.get("/dashboard", requirePermission(P.auditRead), async (c) =>
+  c.json(await dashboard(c.get("db"), c.get("auth0"), c.env)),
+);
+
+/** Reads Auth0's logs now, without waiting for the hourly job. */
+api.post("/dashboard/refresh", requirePermission(P.auditRead), async (c) => {
+  const read = await collectUsage(c.get("db"), c.get("auth0"), c.env);
+  return c.json({ read, ...(await dashboard(c.get("db"), c.get("auth0"), c.env)) });
 });
 
 api.route("/applications", applications);

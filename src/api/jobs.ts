@@ -24,6 +24,7 @@ import {
   planUsers,
   reconcileUsers,
 } from "./reconcile";
+import { applyTokenLifetime, collectUsage } from "./usage";
 
 export const HOURLY_CRON = "17 * * * *";
 export const DAILY_CRON = "40 2 * * *";
@@ -200,12 +201,22 @@ export async function runScheduled(env: Env, cron: string) {
   const auth0 = new Auth0(env);
   // Keeps the login action's copy of the approval rules right, e.g. after its client was made again.
   await pushActivationRules(db, auth0).catch((e) => console.error(`activation rules not sent to Auth0: ${e}`));
+  const usage = await collectUsage(db, auth0, env).catch((e) => {
+    console.error(`usage not collected: ${e}`);
+    return null;
+  });
+  const lifetimes = await applyTokenLifetime(db, auth0, env).catch((e) => {
+    console.error(`token lifetime not applied: ${e}`);
+    return null;
+  });
   const expired = await expireAccess(db, auth0);
   const invited = await applyPendingInvites(db, auth0);
   const sync = cron === DAILY_CRON ? await syncAll(db, auth0) : null;
   console.log(
     JSON.stringify({
       job: cron,
+      usage,
+      lifetimes,
       expired,
       invited,
       sync: sync && { applied: sync.applied, drift: sync.drift.length, failed: sync.failed.length },

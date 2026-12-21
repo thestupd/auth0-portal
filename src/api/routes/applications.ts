@@ -21,6 +21,7 @@ import { assertSelfService, portalSettings } from "../portal-settings";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
 import { assignRole, createRole, deleteRole, roleDetail, unassignRole, updateRole } from "../role-ops";
 import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
+import { tokenLifetimeSeconds } from "../usage";
 import { bad, jsonBody, str, urlList } from "../validate";
 import { groupNames } from "./groups";
 import { toActivity } from "./users";
@@ -173,6 +174,8 @@ route.post("/", async (c) => {
     signing_alg: "RS256",
     enforce_policies: true,
     token_dialect: "access_token_authz",
+    // Long-lived by default, so machine callers use few of the tenant's monthly tokens (usage.ts).
+    token_lifetime: await tokenLifetimeSeconds(c.get("db")),
     // First-party apps: no consent screen.
     skip_consent_for_verifiable_first_party_clients: true,
     scopes: [{ value: ACCESS_PERMISSION, description: `Sign in to ${name}` }],
