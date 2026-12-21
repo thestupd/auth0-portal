@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/thestupd/auth0-portal/compare/v0.10.0...v0.11.0) (2026-12-21)
+
+
+### Features
+
+* MCP tools for clients and access requests ([#33](https://github.com/thestupd/auth0-portal/issues/33)) ([0ed994e](https://github.com/thestupd/auth0-portal/commit/0ed994e024f268b522094da8e0b13a9249877d83))
+
 ## [0.10.0](https://github.com/thestupd/auth0-portal/compare/v0.9.0...v0.10.0) (2026-12-21)
 
 
