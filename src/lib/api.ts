@@ -207,11 +207,19 @@ export type Application = {
   builtIn: boolean;
   client: {
     clientId: string;
+    /** web keeps a secret; spa and native are public and cannot call anything as themselves. */
+    type: ClientType;
     description: string;
     launchUrl: string;
     callbacks: string[];
     logoutUrls: string[];
   } | null;
+};
+export type ClientType = "web" | "spa" | "native";
+export const CLIENT_TYPE_LABEL: Record<ClientType, string> = {
+  web: "Web application (a server keeps a secret)",
+  spa: "Single-page app (runs in the browser, no secret)",
+  native: "Native app (mobile or desktop, no secret)",
 };
 export type ServiceAccount = { clientId: string; name: string; description: string; permissions: string[] };
 export type ServiceAccountCredentials = { clientId: string; clientSecret: string; tokenUrl: string; audience: string };
@@ -305,6 +313,8 @@ export type ExternalAccess = {
 /** What an application's own client may call besides its own API. */
 export type ApiAccess = {
   hasClient: boolean;
+  /** A client without a secret: it acts for its signed-in users only. */
+  public: boolean;
   clientId: string | null;
   audience: string;
   /** What the application may do on its own API as itself. */

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   activationState,
+  clientTypeOf,
+  clientTypeSettings,
   DEFAULT_PORTAL_SETTINGS,
   decidesByPermission,
   diffRoles,
@@ -8,6 +10,7 @@ import {
   grantSubject,
   isActive,
   isClientKind,
+  isPublicClient,
   issuedToPortal,
   laterExpiry,
   linkProblem,
@@ -545,5 +548,45 @@ describe("one application calling another", () => {
     expect(portalSettingsFrom({ REQUIRE_API_GRANTS: "true" }).requireApiGrants).toBe(true);
     expect(parsePortalSettings({ requireApiGrants: true })).toEqual({ requireApiGrants: true });
     expect(() => parsePortalSettings({ requireApiGrants: "yes" })).toThrow(/true or false/);
+  });
+});
+
+describe("client types", () => {
+  it("are read from what Auth0 holds, and a client with a secret is the default", () => {
+    expect(clientTypeOf({ app_type: "regular_web", token_endpoint_auth_method: "client_secret_post" })).toBe("web");
+    expect(clientTypeOf({})).toBe("web");
+    expect(clientTypeOf({ app_type: "spa", token_endpoint_auth_method: "none" })).toBe("spa");
+    expect(clientTypeOf({ app_type: "native", token_endpoint_auth_method: "none" })).toBe("native");
+    // Made public in the Auth0 dashboard without changing its type: still no secret to call with.
+    expect(clientTypeOf({ app_type: "regular_web", token_endpoint_auth_method: "none" })).toBe("spa");
+  });
+
+  it("are public when they keep no secret", () => {
+    expect(isPublicClient("web")).toBe(false);
+    expect(isPublicClient("spa")).toBe(true);
+    expect(isPublicClient("native")).toBe(true);
+  });
+
+  it("tell Auth0 how the client proves itself, and for a browser app where it runs", () => {
+    expect(clientTypeSettings("web", ["https://a.example/cb"])).toEqual({
+      app_type: "regular_web",
+      token_endpoint_auth_method: "client_secret_post",
+    });
+    expect(clientTypeSettings("native", ["https://a.example/cb"])).toEqual({
+      app_type: "native",
+      token_endpoint_auth_method: "none",
+    });
+    expect(
+      clientTypeSettings("spa", [
+        "https://a.example/cb",
+        "https://a.example/silent",
+        "http://localhost:5173/cb",
+        "nope",
+      ]),
+    ).toEqual({
+      app_type: "spa",
+      token_endpoint_auth_method: "none",
+      web_origins: ["http://localhost:5173", "https://a.example"],
+    });
   });
 });

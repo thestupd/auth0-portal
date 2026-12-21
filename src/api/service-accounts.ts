@@ -29,11 +29,14 @@ import { audit } from "./audit";
 import type { Auth0, Client, ClientGrant, ResourceServer } from "./auth0";
 import { type AppEnv, can } from "./context";
 import { ownable, ownedAppKeys } from "./grants";
-import { withheldPortalPermissions } from "./policy";
+import { clientTypeOf, isPublicClient, withheldPortalPermissions } from "./policy";
 import { portalSettings } from "./portal-settings";
 import { bad, jsonBody, str, strList } from "./validate";
 
 export const SERVICE_ACCOUNT_OF = "service_account_for";
+
+export const PUBLIC_CANNOT =
+  "This application's client is public (no secret), so it cannot call anything as itself, only for its signed-in users. Make it a web application, or register a second application with a secret for the part that runs on a server.";
 
 /** The most service accounts an application's owner can make for it without applications:write. */
 export const OWNER_SERVICE_ACCOUNT_LIMIT = 10;
@@ -328,6 +331,8 @@ export function serviceAccountRoutes(
     const { rs, client } = await findApp(auth0, key);
     return c.json({
       hasClient: Boolean(client),
+      /** A client without a secret acts for its signed-in users only: it cannot call as itself. */
+      public: client ? isPublicClient(clientTypeOf(client)) : false,
       clientId: client?.client_id ?? null,
       audience: rs.identifier,
       /** What the application may do on its own API as itself, without anyone signed in. */
@@ -351,6 +356,7 @@ export function serviceAccountRoutes(
     const { rs, client } = await findApp(auth0, key);
     checkKnown(rs, permissions);
     const clientId = clientOr400(client, key).client_id;
+    if (client && isPublicClient(clientTypeOf(client))) bad(PUBLIC_CANNOT);
     const grant = await grantOf(auth0, rs.identifier, clientId);
     if (!permissions.length) {
       if (grant) await auth0.call("DELETE", `client-grants/${grant.id}`);

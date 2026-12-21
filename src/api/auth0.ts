@@ -26,6 +26,8 @@ export type Client = {
   name: string;
   description?: string;
   app_type?: string;
+  token_endpoint_auth_method?: string;
+  grant_types?: string[];
   callbacks?: string[];
   allowed_logout_urls?: string[];
   client_metadata?: Record<string, string>;
@@ -173,7 +175,7 @@ export class Auth0 {
   resourceServers = () => this.cachedAll<ResourceServer>("resource-servers", "resource_servers");
   clients = () =>
     this.cachedAll<Client>(
-      "clients?fields=client_id,name,description,app_type,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
+      "clients?fields=client_id,name,description,app_type,token_endpoint_auth_method,callbacks,allowed_logout_urls,client_metadata,logo_uri&include_fields=true",
       "clients",
     );
 
