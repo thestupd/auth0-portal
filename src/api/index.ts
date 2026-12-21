@@ -1,14 +1,17 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { auditLog, invites } from "../db";
-import { gapsOf } from "../setup/runtime";
+import { auditLog, type Db, invites } from "../db";
+import { gapsOf, reapplyIfStale, settingsChanged } from "../setup/runtime";
+import { BRANDING, branding, parseBranding } from "../shared/branding";
 import { P } from "../shared/permissions";
 import { actorOf, audit } from "./audit";
 import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
 import { ownedAppKeys } from "./grants";
 import { applyInvitesFor, syncAll } from "./jobs";
+import { parsePortalSettings } from "./policy";
+import { portalSettings, saveBranding, savePortalSettings, storedBranding } from "./portal-settings";
 import applications, { listApplications } from "./routes/applications";
 import groups from "./routes/groups";
 import roles from "./routes/roles";
@@ -24,8 +27,10 @@ api.onError((err, c) => {
 
 /** Public: what the browser needs to start sign-in, or that the deployment still needs /setup. */
 api.get("/config", async (c) => {
-  if ((await gapsOf(c.env)).length) return c.json({ setup: true });
+  const { appName, logoUrl } = branding();
+  if ((await gapsOf(c.env)).length) return c.json({ setup: true, branding: { appName, logoUrl } });
   return c.json({
+    branding: { appName, logoUrl },
     domain: c.env.AUTH0_LOGIN_DOMAIN,
     clientId: c.env.AUTH0_SPA_CLIENT_ID,
     audience: c.env.AUTH0_AUDIENCE,
@@ -64,6 +69,11 @@ api.get("/me", async (c) => {
     portalPermissions: [...caller.permissions].sort(),
     // Applications whose roles this person may give and take away (src/api/grants.ts).
     ownedApps: (await ownedAppKeys(c)).sort(),
+    // What members may do themselves (Settings page): the UI offers "New application" and "New group" by it.
+    selfService: await portalSettings(c.get("db")).then((s) => ({
+      applications: s.selfServiceApplications,
+      groups: s.selfServiceGroups,
+    })),
     launchable,
     canClaimAdmin: await canClaimAdmin(c),
   });
@@ -99,6 +109,56 @@ api.post("/sync", requirePermission(P.rolesAssign), async (c) => {
       actor: actorOf(caller),
     }),
   );
+});
+
+/**
+ * The portal's settings: what members may do themselves (src/api/portal-settings.ts) and the
+ * site's name and branding (src/shared/branding.ts).
+ */
+const settingsView = async (db: Db) => ({
+  ...(await portalSettings(db)),
+  /** What is stored: "" where the default applies. */
+  branding: await storedBranding(db),
+  /** This build's defaults, from its environment. */
+  brandingDefaults: BRANDING,
+});
+
+api.get("/settings", requirePermission(P.settingsWrite), async (c) => c.json(await settingsView(c.get("db"))));
+
+api.put("/settings", requirePermission(P.settingsWrite), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new HTTPException(400, { message: "Expected a JSON object body" });
+  let patch: ReturnType<typeof parsePortalSettings>;
+  let look: ReturnType<typeof parseBranding>;
+  try {
+    patch = parsePortalSettings(body);
+    look = body.branding === undefined ? {} : parseBranding(body.branding);
+  } catch (e) {
+    throw new HTTPException(400, { message: (e as Error).message });
+  }
+  const db = c.get("db");
+  const { brandingDefaults: _, ...before } = await settingsView(db);
+  await savePortalSettings(db, patch);
+  await saveBranding(db, look);
+  await settingsChanged(c.env.DB);
+  const { brandingDefaults: __, ...after } = await settingsView(db);
+  await audit(c, "settings.update", "system", "settings", { from: before, to: after });
+  // A new name or login logo also goes to Auth0 (client names, login page): apply it now rather
+  // than at the next hourly run. Deployments set up with `npm run bootstrap` are left alone.
+  if (
+    before.branding.appName !== after.branding.appName ||
+    look.loginLogoUrl !== undefined ||
+    look.tenantLogoUrl !== undefined
+  ) {
+    const apply = reapplyIfStale(c.env).catch((e) => console.error(`Auth0 setup re-apply failed: ${e}`));
+    try {
+      c.executionCtx.waitUntil(apply);
+    } catch {
+      await apply; // no execution context (tests)
+    }
+  }
+  return c.json({ ...after, brandingDefaults: BRANDING });
 });
 
 api.route("/applications", applications);

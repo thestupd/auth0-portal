@@ -91,6 +91,8 @@ export type Me = UserDetail & {
   portalPermissions: PortalPermission[];
   /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
   ownedApps: string[];
+  /** What the portal's settings let every member do themselves. */
+  selfService: { applications: boolean; groups: boolean };
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -145,6 +147,8 @@ export type GroupDetail = {
   name: string;
   description: string;
   createdAt: string;
+  /** Created by a member for themselves: its owners may also rename and delete it. */
+  selfService: boolean;
   canManageMembers: boolean;
   canEdit: boolean;
   canAssignRoles: boolean;
@@ -230,4 +234,24 @@ export type OffboardResult = {
   removedRoles: number;
   removedInvites: number;
   problems: string[];
+};
+
+export type BrandingValues = {
+  appName: string;
+  logoUrl: string;
+  orgName: string;
+  ssoName: string;
+  supportEmail: string;
+  legalUpdated: string;
+  loginLogoUrl: string;
+  tenantLogoUrl: string;
+};
+export type PortalSettings = {
+  selfServiceApplications: boolean;
+  applicationLimit: number;
+  selfServiceGroups: boolean;
+  groupLimit: number;
+  /** What is stored; "" where the default applies. */
+  branding: BrandingValues;
+  brandingDefaults: BrandingValues;
 };

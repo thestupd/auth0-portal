@@ -16,7 +16,7 @@ import { mcpProvider } from "./mcp/remote";
 import { secured } from "./security-headers";
 import { setupPage } from "./setup/page";
 import { liveEnv, reapplyIfStale } from "./setup/runtime";
-import { BRANDING } from "./shared/branding";
+import { branding } from "./shared/branding";
 
 const start = createServerEntry({ fetch: createStartHandler(defaultStreamHandler) });
 
@@ -27,7 +27,7 @@ const routes = {
     if (url.pathname.startsWith("/api/")) return api.fetch(request, env, ctx);
     if ((LEGAL_PATHS as readonly string[]).includes(url.pathname)) {
       const html = renderLegal(url.pathname as LegalPath, {
-        branding: BRANDING,
+        branding: branding(),
         portalHost: url.host,
         loginHost: env.AUTH0_LOGIN_DOMAIN,
       });

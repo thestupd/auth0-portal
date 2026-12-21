@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_PORTAL_SETTINGS,
   diffRoles,
   isActive,
   laterExpiry,
   linkProblem,
   ownerChangeProblem,
   parseExpiry,
+  parsePortalSettings,
   pickPrimary,
   planChanges,
   planFrom,
+  portalSettingsFrom,
   roleAudiences,
   sameList,
   scopedRoleProblem,
+  selfServiceProblem,
   serviceClientId,
   splitUserId,
   syncGuard,
@@ -274,5 +278,49 @@ describe("urlProblem", () => {
     ])
       expect(urlProblem(u)).toMatch(/https/);
     expect(urlProblem("not a url")).toMatch(/valid/);
+  });
+});
+
+describe("portal settings", () => {
+  it("are all off until stored, with limits that fall back when unreadable", () => {
+    expect(portalSettingsFrom({})).toEqual(DEFAULT_PORTAL_SETTINGS);
+    expect(DEFAULT_PORTAL_SETTINGS.selfServiceApplications).toBe(false);
+    expect(DEFAULT_PORTAL_SETTINGS.selfServiceGroups).toBe(false);
+    expect(
+      portalSettingsFrom({
+        SELF_SERVICE_APPLICATIONS: "true",
+        SELF_SERVICE_APPLICATION_LIMIT: "3",
+        SELF_SERVICE_GROUPS: "yes",
+        SELF_SERVICE_GROUP_LIMIT: "0",
+      }),
+    ).toEqual({ selfServiceApplications: true, applicationLimit: 3, selfServiceGroups: false, groupLimit: 10 });
+  });
+
+  it("accept only switches as booleans and limits from 1 to 100", () => {
+    expect(parsePortalSettings({ selfServiceGroups: true, groupLimit: 2, other: 1 })).toEqual({
+      selfServiceGroups: true,
+      groupLimit: 2,
+    });
+    expect(() => parsePortalSettings({ selfServiceApplications: "true" })).toThrow(/true or false/);
+    expect(() => parsePortalSettings({ applicationLimit: 0 })).toThrow(/1 to 100/);
+    expect(() => parsePortalSettings({ groupLimit: 1.5 })).toThrow(/1 to 100/);
+    expect(() => parsePortalSettings({ groupLimit: 101 })).toThrow(/1 to 100/);
+  });
+});
+
+describe("selfServiceProblem", () => {
+  const ok = { what: "applications", enabled: true, service: false, emailVerified: true, owned: 0, limit: 2 } as const;
+
+  it("lets a verified member create up to the limit when it is turned on", () => {
+    expect(selfServiceProblem(ok)).toBeNull();
+    expect(selfServiceProblem({ ...ok, owned: 1 })).toBeNull();
+    expect(selfServiceProblem({ ...ok, owned: 2 })).toMatch(/already own 2 applications/);
+  });
+
+  it("refuses when it is off, for service accounts and for unverified emails", () => {
+    expect(selfServiceProblem({ ...ok, enabled: false })).toMatch(/turn that on in Settings/);
+    expect(selfServiceProblem({ ...ok, service: true })).toMatch(/service account/);
+    expect(selfServiceProblem({ ...ok, emailVerified: false })).toMatch(/Verify your email/);
+    expect(selfServiceProblem({ ...ok, what: "groups", enabled: false })).toMatch(/create groups themselves/);
   });
 });

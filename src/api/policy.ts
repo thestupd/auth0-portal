@@ -247,6 +247,114 @@ export function scopedRoleProblem(
     : null;
 }
 
+// --- portal settings: what members may do themselves ---
+
+export type PortalSettings = {
+  /** Any member may register an application and becomes its owner. */
+  selfServiceApplications: boolean;
+  /** The most applications one member may own through registering them. */
+  applicationLimit: number;
+  /** Any member may create a group and becomes its owner. */
+  selfServiceGroups: boolean;
+  /** The most self-service groups one member may own. */
+  groupLimit: number;
+};
+
+/** Everything off until an administrator turns it on. */
+export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
+  selfServiceApplications: false,
+  applicationLimit: 5,
+  selfServiceGroups: false,
+  groupLimit: 10,
+};
+
+/** Rows of the settings table these are kept in. */
+export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
+  selfServiceApplications: "SELF_SERVICE_APPLICATIONS",
+  applicationLimit: "SELF_SERVICE_APPLICATION_LIMIT",
+  selfServiceGroups: "SELF_SERVICE_GROUPS",
+  groupLimit: "SELF_SERVICE_GROUP_LIMIT",
+};
+
+const LIMIT_MAX = 100;
+const limitFrom = (raw: string | undefined, fallback: number) => {
+  const n = Number(raw);
+  return raw !== undefined && Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? n : fallback;
+};
+
+/** The settings in effect from their stored rows; anything missing or unreadable is the default. */
+export function portalSettingsFrom(stored: Record<string, string | undefined>): PortalSettings {
+  const k = PORTAL_SETTING_KEYS;
+  const d = DEFAULT_PORTAL_SETTINGS;
+  return {
+    selfServiceApplications: stored[k.selfServiceApplications] === "true",
+    applicationLimit: limitFrom(stored[k.applicationLimit], d.applicationLimit),
+    selfServiceGroups: stored[k.selfServiceGroups] === "true",
+    groupLimit: limitFrom(stored[k.groupLimit], d.groupLimit),
+  };
+}
+
+/** A change to the settings from the API: only known keys, switches as booleans, limits 1 to 100. Throws a message. */
+export function parsePortalSettings(body: Record<string, unknown>): Partial<PortalSettings> {
+  const out: Partial<PortalSettings> = {};
+  for (const key of ["selfServiceApplications", "selfServiceGroups"] as const) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== "boolean") throw new Error(`${key} must be true or false`);
+    out[key] = body[key];
+  }
+  for (const key of ["applicationLimit", "groupLimit"] as const) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > LIMIT_MAX)
+      throw new Error(`${key} must be a whole number from 1 to ${LIMIT_MAX}`);
+    out[key] = v;
+  }
+  return out;
+}
+
+/**
+ * Why a member (someone without the portal permission for it) may not create one more application
+ * or group for themselves, or null when they may. `what` names it in the message.
+ */
+export function selfServiceProblem(input: {
+  what: "applications" | "groups";
+  enabled: boolean;
+  service: boolean;
+  emailVerified: boolean;
+  owned: number;
+  limit: number;
+}): string | null {
+  const one = input.what === "applications" ? "an application" : "a group";
+  if (input.service) return `A service account cannot create ${one} for itself`;
+  if (!input.enabled)
+    return `Members cannot create ${input.what} themselves: an administrator can turn that on in Settings`;
+  if (!input.emailVerified) return `Verify your email address before creating ${one}`;
+  if (input.owned >= input.limit)
+    return `You already own ${input.owned} ${input.what}, the most a member can create (${input.limit})`;
+  return null;
+}
+
+/** Application keys a member cannot register: they read as the portal or the sign-in service itself. */
+export const RESERVED_APP_KEYS: readonly string[] = ["admin", "api", "auth", "auth0", "iam", "login", "portal", "sso"];
+
+/**
+ * Group names a member cannot take for their own group. Group names reach applications in the
+ * `groups` claim, and these are the ones an application is most likely to give power to by name.
+ */
+export const RESERVED_GROUP_NAMES: readonly string[] = [
+  "admin",
+  "admins",
+  "administrator",
+  "administrators",
+  "everyone",
+  "owner",
+  "owners",
+  "root",
+  "staff",
+  "superuser",
+  "superusers",
+];
+
 /** A sign-in or launch URL: https, or http on this machine (local development). */
 export function urlProblem(value: string): string | null {
   let url: URL;

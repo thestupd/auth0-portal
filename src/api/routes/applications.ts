@@ -16,6 +16,8 @@ import { audit } from "../audit";
 import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
 import { type AppEnv, can, requirePermission } from "../context";
 import { assertManagesApp, assertViewsApp, managesApp, ownable, ownedAppKeys, roleAppKey } from "../grants";
+import { RESERVED_APP_KEYS } from "../policy";
+import { assertSelfService, portalSettings } from "../portal-settings";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
 import { assignRole, createRole, deleteRole, roleDetail, unassignRole, updateRole } from "../role-ops";
 import { dropGrantedPermission, serviceAccountIds, serviceAccountRoutes } from "../service-accounts";
@@ -123,7 +125,9 @@ route.get("/", async (c) => {
   const apps = await listApplications(c.get("auth0"));
   if (can(c.get("caller"), P.applicationsRead)) return c.json(apps);
   const owned = new Set(await ownedAppKeys(c));
-  if (!owned.size) throw new HTTPException(403, { message: "Missing permission: applications:read" });
+  // Someone who may register an application sees the (still empty) list of their own.
+  if (!owned.size && !(await portalSettings(c.get("db"))).selfServiceApplications)
+    throw new HTTPException(403, { message: "Missing permission: applications:read" });
   return c.json(apps.filter((a) => owned.has(a.key)));
 });
 
@@ -134,9 +138,23 @@ route.get("/:key", async (c) => {
   return c.json(toApp(rs, client));
 });
 
-route.post("/", requirePermission(P.applicationsWrite), async (c) => {
+/**
+ * Creates an application; whoever does owns it. For applications:write, and, when the portal's
+ * settings allow it, for any member registering their own (within the limit per member).
+ */
+route.post("/", async (c) => {
+  const member = !can(c.get("caller"), P.applicationsWrite);
+  if (member) {
+    const owned = await c
+      .get("db")
+      .select({ appKey: applicationOwners.appKey })
+      .from(applicationOwners)
+      .where(eq(applicationOwners.userId, c.get("caller").sub));
+    await assertSelfService(c, "applications", owned.length);
+  }
   const b = await jsonBody(c);
   const key = str(b, "key", { required: true, pattern: SLUG }) as string;
+  if (member && RESERVED_APP_KEYS.includes(key)) bad(`The key ${key} is reserved. Choose another.`);
   const name = str(b, "name", { required: true, max: 100 }) as string;
   const withClient = b.createClient === true;
   const fields = {

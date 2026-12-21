@@ -15,7 +15,7 @@
 import actionCode from "../../auth0/actions/rbac-claims.js?raw";
 import theme from "../../auth0/branding/theme.json";
 import { ADMIN_ROLE } from "../api/routes/roles";
-import { BRANDING } from "../shared/branding";
+import { applyStoredBranding, branding } from "../shared/branding";
 import { PORTAL_PERMISSIONS } from "../shared/permissions";
 import { mgmtClient, setupAuth0 } from "./auth0-setup";
 import { ensureMigrated } from "./migrate";
@@ -24,17 +24,28 @@ import { effectiveSettings, SETTING_KEYS, type SettingKey, setupGaps } from "./p
 declare const __BUILD_ID__: string;
 const BUILD_ID = typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "dev";
 
-let cache: { at: number; stored: Partial<Record<SettingKey, string>> } | null = null;
+let cache: { at: number; rows: Record<string, string> } | null = null;
 const CACHE_MS = 30_000;
 
-async function storedSettings(db: D1Database) {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.stored;
-  const rows = (await db.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>()).results;
-  const stored = Object.fromEntries(
-    rows.filter((r) => (SETTING_KEYS as readonly string[]).includes(r.key)).map((r) => [r.key, r.value]),
-  );
-  cache = { at: Date.now(), stored };
-  return stored;
+/** Every row of the settings table, cached briefly; the branding in effect follows it. */
+async function settingRows(db: D1Database) {
+  if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
+  const all = (await db.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>()).results;
+  const rows = Object.fromEntries(all.map((r) => [r.key, r.value]));
+  cache = { at: Date.now(), rows };
+  applyStoredBranding(rows);
+  return rows;
+}
+
+async function storedSettings(db: D1Database): Promise<Partial<Record<SettingKey, string>>> {
+  const rows = await settingRows(db);
+  return Object.fromEntries(SETTING_KEYS.filter((k) => k in rows).map((k) => [k, rows[k]]));
+}
+
+/** After the Settings page changed the table: read it again now, not when the cache runs out. */
+export async function settingsChanged(db: D1Database) {
+  cache = null;
+  await settingRows(db);
 }
 
 async function store(db: D1Database, values: Partial<Record<SettingKey, string>>) {
@@ -120,7 +131,18 @@ export async function reapplyIfStale(env: Env) {
 
 /** What the applied Auth0 setup depends on: a change to any of it applies the setup again. */
 const fingerprint = (env: Env, domain: string, ns: string, portalUrl: string) =>
-  [BUILD_ID, domain, ns, portalUrl, connectionsOf(env).join(","), linkConnectionsOf(env).join(",")].join("|");
+  [
+    BUILD_ID,
+    domain,
+    ns,
+    portalUrl,
+    connectionsOf(env).join(","),
+    linkConnectionsOf(env).join(","),
+    // The names of the Auth0 clients and the logos of the login page come from the branding.
+    branding().appName,
+    branding().loginLogoUrl,
+    branding().tenantLogoUrl,
+  ].join("|");
 
 const list = (value: string | undefined, fallback: string) =>
   (value?.trim() || fallback)
@@ -135,7 +157,7 @@ function setupInput(env: Env, domain: string, claimNamespace: string, portalUrl:
   return {
     domain,
     audience: env.AUTH0_AUDIENCE || "api://iam-portal",
-    appName: BRANDING.appName,
+    appName: branding().appName,
     claimNamespace,
     adminRole: ADMIN_ROLE,
     permissions: PORTAL_PERMISSIONS,
@@ -143,8 +165,8 @@ function setupInput(env: Env, domain: string, claimNamespace: string, portalUrl:
     portalUrl,
     connections: connectionsOf(env),
     linkConnections: linkConnectionsOf(env),
-    loginLogoUrl: BRANDING.loginLogoUrl,
-    tenantLogoUrl: BRANDING.tenantLogoUrl,
+    loginLogoUrl: branding().loginLogoUrl,
+    tenantLogoUrl: branding().tenantLogoUrl,
     actionCode,
     theme,
     log,

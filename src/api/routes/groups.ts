@@ -6,7 +6,8 @@ import { P, SLUG } from "../../shared/permissions";
 import { audit } from "../audit";
 import { type AppEnv, can, requirePermission } from "../context";
 import { assertMayGrantGroup, assertMayGrantRoles } from "../grants";
-import { isActive, ownerChangeProblem, parseExpiry } from "../policy";
+import { isActive, ownerChangeProblem, parseExpiry, RESERVED_GROUP_NAMES } from "../policy";
+import { assertSelfService } from "../portal-settings";
 import { activeMember, groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
 import { bad, bool, jsonBody, str, strList } from "../validate";
 
@@ -141,7 +142,8 @@ route.get("/:id", async (c) => {
     description: g.description,
     createdAt: g.createdAt,
     canManageMembers: can(caller, P.groupsWrite) || owner,
-    canEdit: can(caller, P.groupsWrite),
+    selfService: g.selfService,
+    canEdit: can(caller, P.groupsWrite) || (g.selfService && owner),
     canAssignRoles: can(caller, P.rolesAssign),
     members: members
       .map((m) => {
@@ -170,22 +172,60 @@ route.get("/:id", async (c) => {
   });
 });
 
-route.post("/", requirePermission(P.groupsWrite), async (c) => {
+/**
+ * Creates a group. With groups:write, an ordinary group. Without it, when the portal's settings
+ * allow, a member's own (self-service) group: they become its owner, within the limit per member.
+ */
+route.post("/", async (c) => {
+  const caller = c.get("caller");
+  const db = c.get("db");
+  const selfService = !can(caller, P.groupsWrite);
+  if (selfService) {
+    const [mine] = await db
+      .select({ n: count() })
+      .from(groupMembers)
+      .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+      .where(and(eq(groupMembers.userId, caller.sub), eq(groupMembers.isOwner, true), eq(groups.selfService, true)));
+    await assertSelfService(c, "groups", mine?.n ?? 0);
+  }
   const b = await jsonBody(c);
   const name = str(b, "name", { required: true, pattern: SLUG }) as string;
+  if (selfService && RESERVED_GROUP_NAMES.includes(name)) bad(`The name ${name} is reserved. Choose another.`);
   const description = str(b, "description", { max: 255 }) ?? "";
   const id = crypto.randomUUID();
-  await uniqueName(name, () => c.get("db").insert(groups).values({ id, name, description }));
-  await audit(c, "group.create", "group", id, { name });
+  await uniqueName(name, () => db.insert(groups).values({ id, name, description, selfService }));
+  if (selfService) {
+    await db.insert(groupMembers).values({ groupId: id, userId: caller.sub, isOwner: true });
+    // The new group's name joins the creator's `groups` claim.
+    await reconcileUser(db, c.get("auth0"), caller.sub);
+  }
+  await audit(c, "group.create", "group", id, { name, selfService });
   return c.json({ id }, 201);
 });
 
-route.patch("/:id", requirePermission(P.groupsWrite), async (c) => {
+/**
+ * The group's own record (name, description, deleting it) is for groups:write, and for the owners
+ * of a self-service group. Owners of any other group manage its members only.
+ */
+async function assertCanManageGroup(c: Context<AppEnv>, id: string) {
+  const g = await getGroup(c.get("db"), id);
+  if (can(c.get("caller"), P.groupsWrite)) return g;
+  if (g.selfService && (await isOwner(c.get("db"), id, c.get("caller").sub))) return g;
+  throw new HTTPException(403, {
+    message: g.selfService
+      ? "Only this group's owners or administrators can change or delete it"
+      : "Missing permission: groups:write",
+  });
+}
+
+route.patch("/:id", async (c) => {
   const id = c.req.param("id");
+  const g = await assertCanManageGroup(c, id);
   const b = await jsonBody(c);
   const db = c.get("db");
-  const g = await getGroup(db, id);
   const name = str(b, "name", { pattern: SLUG }) ?? g.name;
+  if (name !== g.name && !can(c.get("caller"), P.groupsWrite) && RESERVED_GROUP_NAMES.includes(name))
+    bad(`The name ${name} is reserved. Choose another.`);
   const description = str(b, "description", { max: 255 }) ?? g.description;
   await uniqueName(name, () =>
     db.update(groups).set({ name, description, updatedAt: sql`(current_timestamp)` }).where(eq(groups.id, id)),
@@ -199,10 +239,10 @@ route.patch("/:id", requirePermission(P.groupsWrite), async (c) => {
   return c.json({ ok: true, failed });
 });
 
-route.delete("/:id", requirePermission(P.groupsWrite), async (c) => {
+route.delete("/:id", async (c) => {
   const id = c.req.param("id");
   const db = c.get("db");
-  const g = await getGroup(db, id);
+  const g = await assertCanManageGroup(c, id);
   const members = await groupMemberIds(db, id);
   await db.delete(groups).where(eq(groups.id, id)); // cascades members and roles
   const failed = await reconcileUsers(db, c.get("auth0"), members);
