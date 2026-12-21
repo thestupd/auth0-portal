@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/thestupd/auth0-portal/compare/v0.9.0...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* public sign-in clients for single-page and native apps ([#29](https://github.com/thestupd/auth0-portal/issues/29)) ([f38e59c](https://github.com/thestupd/auth0-portal/commit/f38e59c5e4b0c99779f558c797f64cb6e54dcf68))
+* several clients per application ([#31](https://github.com/thestupd/auth0-portal/issues/31)) ([ad5503b](https://github.com/thestupd/auth0-portal/commit/ad5503b02830c8617f000c43e0a91b81c5157d35))
+
 ## [0.9.0](https://github.com/thestupd/auth0-portal/compare/v0.8.0...v0.9.0) (2026-12-21)
 
 
