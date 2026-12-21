@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/thestupd/auth0-portal/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* longer application tokens and a usage dashboard ([#21](https://github.com/thestupd/auth0-portal/issues/21)) ([772fca9](https://github.com/thestupd/auth0-portal/commit/772fca9364e3213b0936b5dee10f97356bb905a5))
+
 ## [0.6.0](https://github.com/thestupd/auth0-portal/compare/v0.5.0...v0.6.0) (2026-12-21)
 
 
