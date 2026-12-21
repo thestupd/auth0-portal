@@ -215,11 +215,34 @@ export type Application = {
     logoutUrls: string[];
   } | null;
 };
-export type ClientType = "web" | "spa" | "native";
+export type ClientType = "web" | "spa" | "native" | "machine";
 export const CLIENT_TYPE_LABEL: Record<ClientType, string> = {
   web: "Web application (a server keeps a secret)",
   spa: "Single-page app (runs in the browser, no secret)",
   native: "Native app (mobile or desktop, no secret)",
+  machine: "Machine (a job, script or service; signs nobody in)",
+};
+export const CLIENT_TYPE_SHORT: Record<ClientType, string> = {
+  web: "Web application",
+  spa: "Single-page app",
+  native: "Native app",
+  machine: "Machine",
+};
+/** The types people sign in through; a machine client only calls as itself. */
+export const SIGN_IN_TYPES: readonly ClientType[] = ["web", "spa", "native"];
+export const clientHasSecret = (t: ClientType) => t === "web" || t === "machine";
+/** One of an application's clients (GET /applications/:key/clients). */
+export type AppClient = {
+  clientId: string;
+  name: string;
+  description: string;
+  type: ClientType;
+  /** The sign-in client made with the application: edited in the card above the list. */
+  primary: boolean;
+  callbacks: string[];
+  logoutUrls: string[];
+  /** What it may do on the application's own API as itself. */
+  permissions: string[];
 };
 export type ServiceAccount = { clientId: string; name: string; description: string; permissions: string[] };
 export type ServiceAccountCredentials = { clientId: string; clientSecret: string; tokenUrl: string; audience: string };
@@ -307,10 +330,10 @@ export type ExternalAccess = {
   clientId: string;
   name: string;
   app: string;
-  kind: "service" | "application" | "delegated";
+  kind: "application" | "delegated";
   permissions: string[];
 };
-/** What an application's own client may call besides its own API. */
+/** What an application's clients may call besides its own API. */
 export type ApiAccess = {
   hasClient: boolean;
   /** A client without a secret: it acts for its signed-in users only. */
@@ -321,7 +344,14 @@ export type ApiAccess = {
   own: string[];
   enforced: boolean;
   tokenUrl: string;
-  access: { app: string; name: string; kind: "application" | "delegated"; permissions: string[] }[];
+  access: {
+    clientId: string;
+    client: string;
+    app: string;
+    name: string;
+    kind: "application" | "delegated";
+    permissions: string[];
+  }[];
 };
 
 export type Dashboard = {

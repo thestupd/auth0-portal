@@ -15,7 +15,7 @@ import {
   Table,
   Td,
 } from "@/components/ui";
-import { type Application, CLIENT_TYPE_LABEL, type ClientType, useAction, useGet } from "@/lib/api";
+import { type Application, CLIENT_TYPE_LABEL, type ClientType, SIGN_IN_TYPES, useAction, useGet } from "@/lib/api";
 import { Guard, hasPermission, ownsAnApp, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
@@ -187,7 +187,7 @@ function Applications() {
               value={form.clientType}
               onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
             >
-              {(Object.keys(CLIENT_TYPE_LABEL) as ClientType[]).map((t) => (
+              {SIGN_IN_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {CLIENT_TYPE_LABEL[t]}
                 </option>

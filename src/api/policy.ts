@@ -582,21 +582,28 @@ export function urlProblem(value: string): string | null {
 }
 
 /**
- * How an application's sign-in client proves itself to Auth0:
+ * The clients an application can have, by how each proves itself to Auth0:
  *
- *   web     a server keeps a secret (regular web application)
- *   spa     runs in the browser, no secret (PKCE)
- *   native  a mobile or desktop app, no secret (PKCE)
+ *   web      a server keeps a secret; signs people in and can call as itself
+ *   spa      runs in the browser, no secret (PKCE); signs people in
+ *   native   a mobile or desktop app, no secret (PKCE); signs people in
+ *   machine  a script, job or service with a secret; never signs anyone in, only calls as itself
  *
- * A client without a secret is public: it signs people in and acts for them, and cannot call
- * anything as itself, because the client-credentials grant needs a secret.
+ * Calling as itself is the client-credentials grant, which needs a secret: a public client (spa,
+ * native) cannot. Acting for whoever is signed in needs someone to sign in: a machine cannot.
  */
-export type ClientType = "web" | "spa" | "native";
-export const CLIENT_TYPES: readonly ClientType[] = ["web", "spa", "native"];
-export const isPublicClient = (type: ClientType) => type !== "web";
+export type ClientType = "web" | "spa" | "native" | "machine";
+export const CLIENT_TYPES: readonly ClientType[] = ["web", "spa", "native", "machine"];
+export const isPublicClient = (type: ClientType) => type === "spa" || type === "native";
+export const hasSecret = (type: ClientType) => !isPublicClient(type);
+export const signsIn = (type: ClientType) => type !== "machine";
 
-/** The type of a client as Auth0 holds it. One whose type Auth0 leaves out counts as keeping a secret. */
+/** The most clients an application's owner can make for it; applications:write may go past it. */
+export const OWNER_CLIENT_LIMIT = 10;
+
+/** The type of a client as Auth0 holds it. One whose type Auth0 leaves out counts as a web application. */
 export function clientTypeOf(c: { app_type?: string; token_endpoint_auth_method?: string }): ClientType {
+  if (c.app_type === "non_interactive") return "machine";
   if (c.app_type === "native") return "native";
   if (c.app_type === "spa" || c.token_endpoint_auth_method === "none") return "spa";
   return "web";
@@ -607,6 +614,7 @@ export function clientTypeOf(c: { app_type?: string; token_endpoint_auth_method?
  * taken from its callback URLs, or Auth0 refuses its token requests from the page.
  */
 export function clientTypeSettings(type: ClientType, callbacks: readonly string[]) {
+  if (type === "machine") return { app_type: "non_interactive", token_endpoint_auth_method: "client_secret_post" };
   if (type === "web") return { app_type: "regular_web", token_endpoint_auth_method: "client_secret_post" };
   if (type === "native") return { app_type: "native", token_endpoint_auth_method: "none" };
   const origins = new Set<string>();
@@ -618,4 +626,18 @@ export function clientTypeSettings(type: ClientType, callbacks: readonly string[
     }
   }
   return { app_type: "spa", token_endpoint_auth_method: "none", web_origins: [...origins].sort() };
+}
+
+/**
+ * Whether a client can be the subject of a request of this kind, or the reason it cannot.
+ * "service" is the older name for a machine client's request as itself.
+ */
+export function clientRequestProblem(kind: RequestKind, type: ClientType): string | null {
+  if (kind === "delegated")
+    return signsIn(type) ? null : "A machine client signs nobody in, so it has no users to act for";
+  if (kind === "application" || kind === "service")
+    return hasSecret(type)
+      ? null
+      : "A public client has no secret, so it cannot call as itself, only for its signed-in users. Add a machine or web client for the part that runs on a server.";
+  return "Only a request for an application names a client";
 }

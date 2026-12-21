@@ -24,9 +24,11 @@ import {
 import {
   type AccessRequest,
   type AccessRequests,
+  type AppClient,
   type Application,
+  CLIENT_TYPE_SHORT,
+  clientHasSecret,
   type RequestCatalog,
-  type ServiceAccount,
   useAction,
   useGet,
 } from "@/lib/api";
@@ -39,9 +41,9 @@ const TONE = { pending: "amber", approved: "green", denied: "red", cancelled: "s
 const KIND = {
   user: "Person",
   group: "Group",
-  service: "Service account",
-  application: "Application, as itself",
-  delegated: "Application, for its signed-in users",
+  service: "Client, as itself",
+  application: "Client, as itself",
+  delegated: "Client, for its signed-in users",
 } as const;
 const forApp = (kind: AccessRequest["kind"]) => kind === "service" || kind === "application" || kind === "delegated";
 
@@ -69,8 +71,12 @@ function Requests() {
   const managesAll = can(P.applicationsWrite) && can(P.rolesAssign);
   const everyApp = useGet<Application[]>(form?.kind === "service" && managesAll ? "/applications" : null);
   const fromApps = managesAll ? (everyApp.data ?? []).map((a) => a.key) : (me?.ownedApps ?? []);
-  const accounts = useGet<ServiceAccount[]>(
-    form?.kind === "service" && form.fromApp ? `/applications/${form.fromApp}/service-accounts` : null,
+  const clients = useGet<AppClient[]>(
+    form && forApp(form.kind) && form.fromApp ? `/applications/${form.fromApp}/clients` : null,
+  );
+  // As itself needs a secret; acting for signed-in users needs somewhere to sign in.
+  const usable = (clients.data ?? []).filter((cl) =>
+    form?.kind === "delegated" ? cl.type !== "machine" : clientHasSecret(cl.type),
   );
   const ownGroups = (me?.groups ?? []).filter((g) => g.isOwner);
 
@@ -99,8 +105,7 @@ function Requests() {
     form &&
     form.roleId &&
     form.reason.trim() &&
-    (form.kind === "user" ||
-      (form.kind === "group" ? form.groupId : form.kind === "service" ? form.clientId : form.fromApp));
+    (form.kind === "user" || (form.kind === "group" ? form.groupId : form.clientId));
   const askButton = data.enabled && (
     <Button icon={<Plus className="h-4 w-4" />} onClick={() => setForm(blank)}>
       Request access
@@ -111,7 +116,7 @@ function Requests() {
       <span className="block font-medium text-slate-900">{r.subjectLabel}</span>
       <span className="block text-xs text-slate-500">
         {KIND[r.kind]}
-        {r.subjectApp && r.kind === "service" && ` of ${r.subjectApp}`}
+        {r.subjectApp && ` of ${r.subjectApp}`}
         {r.expiresAt && ` · until ${new Date(r.expiresAt).toLocaleDateString()}`}
       </span>
     </>
@@ -243,8 +248,7 @@ function Requests() {
               reason: form.reason.trim(),
               ...(form.kind === "user" ? { expiresAt: endOfDay(form.end) } : {}),
               ...(form.kind === "group" ? { groupId: form.groupId } : {}),
-              ...(form.kind === "service" ? { app: form.fromApp, clientId: form.clientId } : {}),
-              ...(form.kind === "application" || form.kind === "delegated" ? { app: form.fromApp } : {}),
+              ...(forApp(form.kind) ? { app: form.fromApp, clientId: form.clientId } : {}),
             },
             { onSuccess: () => setForm(null) },
           );
@@ -256,15 +260,15 @@ function Requests() {
             <Field label="For">
               <Select
                 value={form.kind}
-                onChange={(e) => setForm({ ...form, kind: e.target.value as AccessRequest["kind"] })}
+                onChange={(e) => setForm({ ...form, kind: e.target.value as AccessRequest["kind"], clientId: "" })}
               >
                 <option value="user">Me</option>
                 {ownGroups.length > 0 && <option value="group">A group I own</option>}
                 {(managesAll || (me?.ownedApps.length ?? 0) > 0) && (
                   <>
-                    <option value="application">My application, as itself</option>
+                    <option value="application">A client of my application, as itself</option>
                     {me?.selfService.apiGrants && (
-                      <option value="delegated">My application, for its signed-in users</option>
+                      <option value="delegated">A client of my application, for its signed-in users</option>
                     )}
                   </>
                 )}
@@ -306,23 +310,25 @@ function Requests() {
                     ))}
                   </Select>
                 </Field>
-                {form.kind === "service" && (
-                  <Field
-                    label="Service account"
-                    hint="It gets the permissions the role holds when the request is approved."
-                  >
-                    <Select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })}>
-                      <option value="">
-                        {form.fromApp ? "Choose a service account" : "Choose an application first"}
+                <Field
+                  label="Client"
+                  hint={
+                    form.fromApp && !clients.isLoading && !usable.length
+                      ? form.kind === "delegated"
+                        ? "This application has no client people sign in through."
+                        : "This application has no client with a secret. Add a machine or web client on its page."
+                      : undefined
+                  }
+                >
+                  <Select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })}>
+                    <option value="">{form.fromApp ? "Choose a client" : "Choose an application first"}</option>
+                    {usable.map((cl) => (
+                      <option key={cl.clientId} value={cl.clientId}>
+                        {cl.name} ({CLIENT_TYPE_SHORT[cl.type]})
                       </option>
-                      {(accounts.data ?? []).map((s) => (
-                        <option key={s.clientId} value={s.clientId}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                )}
+                    ))}
+                  </Select>
+                </Field>
               </>
             )}
             <Field label={forApp(form.kind) ? "Application to call" : "Application"}>

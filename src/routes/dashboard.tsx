@@ -173,7 +173,7 @@ function Dashboard() {
             <Fact label="Groups" value={n(data.totals.groups)} />
             <Fact label="Roles" value={n(data.totals.roles)} />
             <Fact label="Applications" value={n(data.totals.applications)} />
-            <Fact label="Service accounts" value={n(data.totals.serviceAccounts)} />
+            <Fact label="Machine clients" value={n(data.totals.serviceAccounts)} />
             <Fact label="Requests waiting" value={n(data.totals.pendingRequests)} />
           </dl>
         </Card>

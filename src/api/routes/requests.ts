@@ -6,11 +6,12 @@
  *
  *   user     themselves, optionally until an end date
  *   group    a group they own (every member gets the role)
- *   service  a service account of an application they manage: on approval it may call the role's
- *            application with the permissions the role holds at that moment (a client grant on
- *            that API; later changes to the role do not follow)
- *   application  an application they manage, as itself: the same, for its own client id and secret
- *   delegated    an application they manage, acting for whoever is signed in to it (api-access.ts)
+ *   application  a client of an application they manage, as itself (one with a secret): on approval
+ *                it may call the role's application with the permissions the role holds at that
+ *                moment (a client grant on that API; later changes to the role do not follow).
+ *                "service" is the older name for the same.
+ *   delegated    a sign-in client of an application they manage, acting for whoever is signed in
+ *                to it (api-access.ts)
  *
  * Whoever could give the role directly decides: the owner of the role's application, or the portal
  * permissions for it (policy.ts decidesByPermission). Approving does exactly what giving it by hand
@@ -21,24 +22,25 @@ import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { accessRequests, groupMembers, groupRoles, groups, roleApplications, userRoles } from "../../db";
-import { audienceOf, P, PORTAL_APP } from "../../shared/permissions";
-import { allowClientCredentials, clientOr400, grantOf, setGrant } from "../api-access";
+import { audienceOf, P } from "../../shared/permissions";
+import { allowClientCredentials, grantOf, setGrant } from "../api-access";
 import { audit } from "../audit";
+import { findAppClient } from "../clients";
 import { type AppEnv, can } from "../context";
 import { assertMayGrantRoles, ownable, ownedAppKeys } from "../grants";
 import {
+  clientRequestProblem,
+  clientTypeOf,
   decidesByPermission,
   grantedScopes,
   grantSubject,
   isActive,
-  isPublicClient,
   PENDING_REQUEST_LIMIT,
   parseExpiry,
   type RequestKind,
 } from "../policy";
 import { portalSettings } from "../portal-settings";
 import { groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
-import { findAccount, PUBLIC_CANNOT } from "../service-accounts";
 import { bad, jsonBody, str } from "../validate";
 import { listApplications } from "./applications";
 
@@ -112,8 +114,8 @@ route.get("/catalog", async (c) => {
 
 /**
  * Asks for a role. Body: { roleId, reason, kind, and for a person ("user") expiresAt?, for a
- * "group" groupId, for a "service" account app + clientId, for an "application" itself or one
- * acting for its signed-in users ("delegated") app }.
+ * "group" groupId, for a client ("application" as itself, "delegated" for its signed-in users)
+ * app + clientId; without clientId the application's first sign-in client }.
  */
 route.post("/", async (c) => {
   await assertEnabled(c);
@@ -164,35 +166,27 @@ route.post("/", async (c) => {
   } else {
     const app = str(b, "app", { required: true, max: 100 }) as string;
     if (app === scope.appKey)
-      bad(
-        kind === "service"
-          ? "A service account of this application gets its permissions on the application's page"
-          : "An application needs no approval to call itself",
-      );
+      bad("A client gets permissions on its own application on that application's page, without a request");
     // Changing what a machine or an application may do is for whoever manages it.
     const manages =
       (can(caller, P.applicationsWrite) && can(caller, P.rolesAssign)) ||
       (ownable(c.env, app) && (await ownedAppKeys(c)).includes(app));
     if (!manages)
       throw new HTTPException(403, {
-        message: "You can ask for an application or its service account only when you manage that application",
+        message: "You can ask for a client of an application only when you manage that application",
       });
-    if (kind === "service") {
-      if (app !== PORTAL_APP)
-        bad("Service accounts are being retired: ask for the application itself (kind application)");
-      const client = await findAccount(auth0, app, str(b, "clientId", { required: true, max: 100 }) as string);
-      subject = { id: client.client_id, label: client.name, app };
-    } else {
-      if (kind === "delegated" && !(await portalSettings(db)).requireApiGrants)
-        bad(
-          "Nothing to ask for: an application may already act for its signed-in users on any other application. An administrator can require approval in Settings.",
-        );
-      const from = (await listApplications(auth0)).find((a) => a.key === app);
-      if (!from) throw new HTTPException(404, { message: `Application ${app} not found` });
-      if (!from.client) clientOr400(undefined, app);
-      if (kind === "application" && from.client && isPublicClient(from.client.type)) bad(PUBLIC_CANNOT);
-      subject = { id: from.client?.clientId as string, label: from.name, app };
-    }
+    if (kind === "delegated" && !(await portalSettings(db)).requireApiGrants)
+      bad(
+        "Nothing to ask for: an application may already act for its signed-in users on any other application. An administrator can require approval in Settings.",
+      );
+    // Which of the application's clients: named, or the one made with the application.
+    const clientId =
+      str(b, "clientId", { max: 100 }) ?? (await listApplications(auth0)).find((a) => a.key === app)?.client?.clientId;
+    if (!clientId) return bad(`Name the client of ${app} this is for (clientId)`);
+    const client = await findAppClient(auth0, app, clientId);
+    const problem = clientRequestProblem(kind, clientTypeOf(client));
+    if (problem) bad(problem);
+    subject = { id: client.client_id, label: client.name, app };
   }
 
   const waiting = await db
@@ -295,15 +289,15 @@ route.post("/:id/approve", async (c) => {
       await audit(c, "group.roles.set", "group", r.subjectId, { added: [r.roleId], removed: [], request: r.id });
     } else {
       const audience = audienceOf(r.appKey);
-      if (r.kind === "service") await findAccount(auth0, r.subjectApp as string, r.subjectId);
-      else {
-        // Still that application's own client: it may have been deleted and made again since.
-        const from = (await listApplications(auth0)).find((a) => a.key === r.subjectApp);
-        if (from?.client?.clientId !== r.subjectId)
-          bad(`${r.subjectApp} no longer has the sign-in client this was asked for. Deny this request.`);
-        if (r.kind === "application" && isPublicClient(from.client.type))
-          bad(`${r.subjectApp}'s client is now public and cannot call as itself. Deny this request.`);
-      }
+      // Still a client of that application, and still of a type that can do this.
+      const client = await findAppClient(auth0, r.subjectApp as string, r.subjectId).catch((e) => {
+        if (e instanceof HTTPException && e.status === 404)
+          bad(`${r.subjectApp} no longer has the client this was asked for. Deny this request.`);
+        throw e;
+      });
+      const type = clientTypeOf(client);
+      const problem = clientRequestProblem(r.kind, type);
+      if (problem) bad(`${problem}. Deny this request.`);
       const subject = grantSubject(r.kind);
       const grant = await grantOf(auth0, audience, r.subjectId, subject);
       const { scope: wanted, added } = grantedScopes(
@@ -312,7 +306,7 @@ route.post("/:id/approve", async (c) => {
         audience,
       );
       // To call as itself, the application's client must be allowed to ask for a token that way.
-      if (r.kind === "application") await allowClientCredentials(auth0, r.subjectId);
+      if (r.kind !== "delegated" && type === "web") await allowClientCredentials(auth0, r.subjectId);
       await setGrant(auth0, audience, r.subjectId, subject, wanted, grant);
       await audit(c, "external-access.grant", "application", r.appKey, {
         clientId: r.subjectId,
