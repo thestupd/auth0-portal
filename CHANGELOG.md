@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0](https://github.com/thestupd/auth0-portal/compare/v0.3.1...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* application owners give their application's roles ([#12](https://github.com/thestupd/auth0-portal/issues/12)) ([aac7dd5](https://github.com/thestupd/auth0-portal/commit/aac7dd5d9b082dddd0f7b73856a14fe357cc6387))
+* application owners manage their application and its roles ([#14](https://github.com/thestupd/auth0-portal/issues/14)) ([3b5d59e](https://github.com/thestupd/auth0-portal/commit/3b5d59eb11fed88e456c7802131551b7550d5c15))
+* settings page for self-service and site branding ([#16](https://github.com/thestupd/auth0-portal/issues/16)) ([9624c6e](https://github.com/thestupd/auth0-portal/commit/9624c6e5dd261da26c7434aa3b250768080aa59c))
+
 ## [0.3.1](https://github.com/thestupd/auth0-portal/compare/v0.3.0...v0.3.1) (2026-12-20)
 
 
