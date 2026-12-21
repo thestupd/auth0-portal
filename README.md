@@ -104,9 +104,25 @@ branding. Both self-service switches are off until someone turns them on:
   give access through roles and permissions, not group names. Names such as `admins` and `owners` are kept back.
 
 - _Members can request access_: see **Access requests** below.
+- _New accounts need approval_: see **Activation** below.
 
 Turning a switch off stops new ones; applications and groups already made stay with their owners. Service
 accounts never create either for themselves.
+
+**Activation.** By default anyone who can sign in through the tenant's connections is active at once (what
+they can open still depends on their roles). With _New accounts need approval_ on, an account created from that
+moment cannot sign in to anything, the portal included, until someone with `users:write` approves it under
+Users (filter _Waiting for approval_). Accounts that existed when it was turned on keep working, so the switch
+locks nobody out. _Activate these email domains automatically_ lets accounts with a verified email in a listed
+domain (say `example.com`) skip the approval: sign-in for your own people, approval for everyone else. An
+active account can be deactivated again, which wins over the domain; turning the switch off makes every account
+active.
+
+The login action decides at sign-in (`auth0/actions/rbac-claims.js`), since sign-in never calls the portal. The
+portal keeps the rules on the action's own Auth0 client (`client_metadata`), where the action reads them (cached
+for a minute), and each decision in the user's `app_metadata.activated`. If Auth0 cannot return the rules and
+none are cached, sign-in goes on. The action needs its newest code and the `read:clients` scope: both arrive
+with the next Auth0 setup (hourly job after a deploy, or `npm run bootstrap`).
 
 **Access requests.** With the switch on, an application's owner marks which of its roles people can ask for (the
 role's page). Anyone signed in then asks under **Requests**, with a reason, for:

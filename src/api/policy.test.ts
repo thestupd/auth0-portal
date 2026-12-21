@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activationState,
   DEFAULT_PORTAL_SETTINGS,
   decidesByPermission,
   diffRoles,
@@ -8,6 +9,7 @@ import {
   laterExpiry,
   linkProblem,
   ownerChangeProblem,
+  parseDomains,
   parseExpiry,
   parsePortalSettings,
   pickPrimary,
@@ -301,6 +303,8 @@ describe("portal settings", () => {
       selfServiceGroups: false,
       groupLimit: 10,
       accessRequests: false,
+      activationRequired: false,
+      autoActivateDomains: [],
     });
   });
 
@@ -369,5 +373,58 @@ describe("access requests", () => {
       added: ["dashboards:read"],
     });
     expect(grantedScopes([], role, "api://wiki")).toEqual({ scope: [], added: [] });
+  });
+});
+
+describe("activation", () => {
+  const since = "2026-12-21T00:00:00.000Z";
+  const rules = { since, domains: ["fpt.com"] };
+  const fresh = { createdAt: "2026-12-22T08:00:00.000Z", email: "new@other.com", emailVerified: true };
+
+  it("is off by default: every account is active, whatever was decided before", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.activationRequired).toBe(false);
+    expect(activationState(fresh, { since: null, domains: [] })).toBe("active");
+    expect(activationState({ ...fresh, activated: false }, { since: null, domains: [] })).toBe("active");
+  });
+
+  it("makes an account created after it was turned on wait for approval", () => {
+    expect(activationState(fresh, rules)).toBe("pending");
+    expect(activationState({ ...fresh, activated: true }, rules)).toBe("active");
+    expect(activationState({ email: "x@other.com" }, rules)).toBe("pending");
+  });
+
+  it("keeps accounts that existed before it was turned on", () => {
+    expect(activationState({ ...fresh, createdAt: "2026-12-20T23:59:59.000Z" }, rules)).toBe("active");
+  });
+
+  it("activates a verified email of a listed domain, and only that", () => {
+    expect(activationState({ ...fresh, email: "An@FPT.com" }, rules)).toBe("active");
+    expect(activationState({ ...fresh, email: "an@fpt.com", emailVerified: false }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "an@fpt.com.evil.test" }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "an@notfpt.com" }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "fpt.com@evil.test" }, rules)).toBe("pending");
+  });
+
+  it("lets a deactivation win over the domain and the account's age", () => {
+    expect(activationState({ ...fresh, email: "an@fpt.com", activated: false }, rules)).toBe("deactivated");
+    expect(activationState({ createdAt: "2020-01-01T00:00:00.000Z", activated: false }, rules)).toBe("deactivated");
+  });
+
+  it("reads domains leniently and refuses what is not one", () => {
+    expect(parseDomains([" @FPT.com ", "fpt.com", "", "sub.example.org"])).toEqual(["fpt.com", "sub.example.org"]);
+    expect(parsePortalSettings({ activationRequired: true, autoActivateDomains: ["fpt.com"] })).toEqual({
+      activationRequired: true,
+      autoActivateDomains: ["fpt.com"],
+    });
+    expect(
+      portalSettingsFrom({ ACTIVATION_REQUIRED: "true", AUTO_ACTIVATE_DOMAINS: "fpt.com,example.org" }),
+    ).toMatchObject({
+      activationRequired: true,
+      autoActivateDomains: ["fpt.com", "example.org"],
+    });
+    for (const bad of ["fpt", "a@fpt.com", "*.fpt.com", "fpt.com/x", "fpt .com"])
+      expect(() => parseDomains([bad])).toThrow(/not an email domain/);
+    expect(() => parseDomains("fpt.com")).toThrow(/list of domains/);
+    expect(() => parseDomains(Array.from({ length: 30 }, (_, i) => `domain-number-${i}.example.com`))).toThrow(/255/);
   });
 });

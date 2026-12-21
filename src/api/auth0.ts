@@ -32,7 +32,7 @@ export type User = {
   last_login?: string;
   logins_count?: number;
   created_at?: string;
-  app_metadata?: { groups?: string[]; apps?: string[] };
+  app_metadata?: { groups?: string[]; apps?: string[]; activated?: boolean };
   identities?: Identity[];
 };
 /** One sign-in method of a user. identities[0] is the primary account's own. */
@@ -231,7 +231,7 @@ export class Auth0 {
     return errors;
   }
 
-  async searchUsers(q: string, page: number) {
+  async searchUsers(q: string, page: number, opts: { undecidedSince?: string | null } = {}) {
     const query = q.trim() ? `email:*${escapeLucene(q.trim())}* OR name:*${escapeLucene(q.trim())}*` : "";
     const params = new URLSearchParams({
       search_engine: "v3",
@@ -239,9 +239,14 @@ export class Auth0 {
       page: String(page),
       include_totals: "true",
       sort: "email:1",
-      fields: "user_id,email,name,picture,blocked,last_login,logins_count,app_metadata",
+      fields: "user_id,email,email_verified,name,picture,blocked,last_login,logins_count,created_at,app_metadata",
     });
-    if (query) params.set("q", query);
+    // Accounts nobody decided on, made since approval was turned on: the ones that may be waiting.
+    const undecided = opts.undecidedSince
+      ? `created_at:[${opts.undecidedSince} TO *] AND NOT _exists_:app_metadata.activated`
+      : "";
+    const both = [query && `(${query})`, undecided].filter(Boolean).join(" AND ");
+    if (both) params.set("q", both);
     return this.call<{ users: User[]; total: number }>("GET", `users?${params}`);
   }
 

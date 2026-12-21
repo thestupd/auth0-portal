@@ -184,7 +184,8 @@ export async function setupAuth0(m: Mgmt, input: SetupInput): Promise<SetupResul
 
   // 4. login action, with its own client for account linking
   log("4. Login action rbac-claims");
-  const ACTION_SCOPES = ["read:users", "update:users", "read:roles"];
+  // read:clients: the action reads the approval rules from its own client (src/api/activation.ts).
+  const ACTION_SCOPES = ["read:users", "update:users", "read:roles", "read:clients"];
   const mgmtAudience = `https://${input.domain}/api/v2/`;
   let actionClient = clients.find((c) => c.client_metadata?.iam_portal === "action");
   if (!actionClient) {

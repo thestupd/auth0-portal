@@ -42,6 +42,8 @@ const BRANDING_FIELDS: { key: keyof BrandingValues; label: string; hint: string;
 function Settings() {
   const { data, error, isLoading } = useGet<PortalSettings>("/settings");
   const [form, setForm] = useState<Form | null>(null);
+  // The domains as typed; the form holds them parsed.
+  const [domains, setDomains] = useState("");
   const save = useAction((api, body: Form) => api<PortalSettings>("/settings", { method: "PUT", body }), {
     success: "Settings saved",
   });
@@ -50,7 +52,10 @@ function Settings() {
   // Start from what is saved, and again after each save.
   const savedKey = JSON.stringify(saved);
   // biome-ignore lint/correctness/useExhaustiveDependencies: savedKey stands for saved
-  useEffect(() => setForm(saved), [savedKey]);
+  useEffect(() => {
+    setForm(saved);
+    setDomains(saved?.autoActivateDomains.join(", ") ?? "");
+  }, [savedKey]);
 
   if (error) return <ErrorNote error={error} />;
   if (isLoading || !data || !form || !saved) return <PageSkeleton />;
@@ -111,6 +116,38 @@ function Settings() {
         </Card>
 
         <Card
+          title="Sign-in"
+          description="Who may sign in once they have an account. Changes reach the sign-in service within a minute."
+        >
+          <Switch
+            checked={form.activationRequired}
+            onChange={(v) => setForm({ ...form, activationRequired: v })}
+            title="New accounts need approval"
+            hint="Off: anyone who can sign in is active at once. On: an account created from now on cannot sign in to anything until someone with users:write activates it under Users. Accounts that exist already keep working."
+          >
+            <Field
+              label="Activate these email domains automatically"
+              hint="Accounts with a verified email in one of these domains need no approval, such as example.com. Separate several with commas. Empty: every new account waits."
+            >
+              <Input
+                placeholder="example.com"
+                value={domains}
+                onChange={(e) => {
+                  setDomains(e.target.value);
+                  setForm({
+                    ...form,
+                    autoActivateDomains: e.target.value
+                      .split(/[\s,]+/)
+                      .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+                      .filter(Boolean),
+                  });
+                }}
+              />
+            </Field>
+          </Switch>
+        </Card>
+
+        <Card
           title="Site name and branding"
           description="Leave a field empty to use the default this deployment was built with, shown in grey."
         >
@@ -134,7 +171,10 @@ function Settings() {
         <SaveBar
           dirty={dirty}
           saving={save.isPending}
-          onDiscard={() => setForm(saved)}
+          onDiscard={() => {
+            setForm(saved);
+            setDomains(saved.autoActivateDomains.join(", "));
+          }}
           onSave={() =>
             save.mutate(form, {
               onSuccess: (s) =>
