@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/thestupd/auth0-portal/compare/v0.8.0...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* applications call each other as themselves, replacing service accounts ([#27](https://github.com/thestupd/auth0-portal/issues/27)) ([6515885](https://github.com/thestupd/auth0-portal/commit/6515885ce02fc043846aebd011649255743643ef))
+
 ## [0.8.0](https://github.com/thestupd/auth0-portal/compare/v0.7.1...v0.8.0) (2026-12-21)
 
 
