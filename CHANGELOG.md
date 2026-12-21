@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/thestupd/auth0-portal/compare/v0.7.1...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* show the version in the sidebar and in /api/config ([#25](https://github.com/thestupd/auth0-portal/issues/25)) ([d45e418](https://github.com/thestupd/auth0-portal/commit/d45e418899e79198e556eaa821a4c8257ab2048d))
+
 ## [0.7.1](https://github.com/thestupd/auth0-portal/compare/v0.7.0...v0.7.1) (2026-12-21)
 
 
