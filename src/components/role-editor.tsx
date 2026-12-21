@@ -19,6 +19,7 @@ import {
   SaveBar,
   SearchInput,
   Select,
+  Toggle,
   useConfirm,
 } from "@/components/ui";
 import { type Application, type RoleDetail, useAction, useGet } from "@/lib/api";
@@ -211,13 +212,11 @@ export function RoleEditor({ roleId, appKey }: { roleId: string; appKey?: string
           }
         >
           {role.app && (
-            <label className="mb-4 flex items-start gap-2 border-b border-slate-100 pb-4 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-slate-900"
+            <label className="mb-4 flex items-start gap-3 border-b border-slate-100 pb-4 text-sm text-slate-700">
+              <Toggle
                 checked={role.requestable}
                 disabled={!editable || save.isPending}
-                onChange={(e) => save.mutate({ requestable: e.target.checked })}
+                onChange={(requestable) => save.mutate({ requestable })}
               />
               <span>
                 People can ask for this role
