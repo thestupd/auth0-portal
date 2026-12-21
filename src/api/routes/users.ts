@@ -151,7 +151,9 @@ route.put("/:id/activation", requirePermission(P.usersWrite), async (c) => {
     bad("Accounts need no approval: turn that on in Settings first, or block the user instead");
   // Auth0 merges app_metadata, so groups and apps stay as they are.
   await c.get("auth0").call("PATCH", `users/${encodeURIComponent(id)}`, { app_metadata: { activated: active } });
-  await audit(c, active ? "user.activate" : "user.deactivate", "user", id);
+  // Deactivating also signs them out, so sessions and refresh tokens they already have stop working.
+  const problems = active ? [] : await c.get("auth0").revokeSessions(id);
+  await audit(c, active ? "user.activate" : "user.deactivate", "user", id, problems.length ? { problems } : undefined);
   return c.json(await userAccess(c, id));
 });
 

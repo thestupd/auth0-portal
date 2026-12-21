@@ -23,7 +23,7 @@ import { audienceOf, P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { ClientGrant } from "../auth0";
 import { type AppEnv, can } from "../context";
-import { ownable, ownedAppKeys } from "../grants";
+import { assertMayGrantRoles, ownable, ownedAppKeys } from "../grants";
 import { decidesByPermission, grantedScopes, isActive, PENDING_REQUEST_LIMIT, parseExpiry } from "../policy";
 import { portalSettings } from "../portal-settings";
 import { groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
@@ -234,6 +234,10 @@ route.post("/:id/approve", async (c) => {
   const scope = await db.query.roleApplications.findFirst({ where: eq(roleApplications.roleId, r.roleId) });
   if (scope?.appKey !== r.appKey || !(await auth0.roles()).some((x) => x.id === r.roleId))
     bad(`${r.roleName} is no longer a role of ${r.appKey}. Deny this request.`);
+
+  // As when giving it by hand: nobody passes on portal permissions they do not hold. An
+  // application's role holds none, so this only bites if that rule was ever got around.
+  await assertMayGrantRoles(c, [r.roleId], "Approving this request");
 
   // Claim it first, so two people approving at once give it once.
   await close(c, r, "approved", note);

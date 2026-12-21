@@ -25,6 +25,9 @@ import { bad, jsonBody, str, strList } from "./validate";
 
 export const SERVICE_ACCOUNT_OF = "service_account_for";
 
+/** The most service accounts an application's owner can make for it without applications:write. */
+export const OWNER_SERVICE_ACCOUNT_LIMIT = 10;
+
 export type ServiceAccount = { clientId: string; name: string; description: string; permissions: string[] };
 
 /** Returned only when a secret is created or rotated: the one time it is shown. */
@@ -160,6 +163,15 @@ export function serviceAccountRoutes(
     const { rs } = await findApp(auth0, key);
     checkKnown(rs, permissions);
     checkWithheld(c, key, permissions);
+    // Every service account draws on the tenant's monthly machine tokens, so an owner cannot make
+    // them without end. applications:write may go past this.
+    if (
+      !can(c.get("caller"), P.applicationsWrite) &&
+      (await serviceAccountIds(auth0, key)).length >= OWNER_SERVICE_ACCOUNT_LIMIT
+    )
+      bad(
+        `An application can have ${OWNER_SERVICE_ACCOUNT_LIMIT} service accounts. Delete one, or ask an administrator.`,
+      );
 
     const client = await auth0.call<Client & { client_secret: string }>("POST", "clients", {
       name,
