@@ -92,7 +92,7 @@ export type Me = UserDetail & {
   /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
   ownedApps: string[];
   /** What the portal's settings let every member do themselves. */
-  selfService: { applications: boolean; groups: boolean; requests: boolean };
+  selfService: { applications: boolean; groups: boolean; requests: boolean; activation: boolean };
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -102,6 +102,8 @@ export type UserSummary = {
   name: string | null;
   picture: string | null;
   blocked: boolean;
+  /** "pending": waits for approval before it can sign in. Always "active" while approval is off. */
+  activation: "active" | "pending" | "deactivated";
   lastLogin: string | null;
   groups: string[];
 };
@@ -254,6 +256,8 @@ export type PortalSettings = {
   selfServiceGroups: boolean;
   groupLimit: number;
   accessRequests: boolean;
+  activationRequired: boolean;
+  autoActivateDomains: string[];
   /** What is stored; "" where the default applies. */
   branding: BrandingValues;
   brandingDefaults: BrandingValues;

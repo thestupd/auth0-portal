@@ -5,13 +5,14 @@ import { auditLog, type Db, invites } from "../db";
 import { gapsOf, reapplyIfStale, settingsChanged } from "../setup/runtime";
 import { BRANDING, branding, parseBranding } from "../shared/branding";
 import { P } from "../shared/permissions";
+import { pushActivationRules } from "./activation";
 import { actorOf, audit } from "./audit";
 import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
 import { ownedAppKeys } from "./grants";
 import { applyInvitesFor, syncAll } from "./jobs";
 import { parsePortalSettings } from "./policy";
-import { portalSettings, saveBranding, savePortalSettings, storedBranding } from "./portal-settings";
+import { portalSettings, saveBranding, savePortalSettings, startActivation, storedBranding } from "./portal-settings";
 import applications, { listApplications } from "./routes/applications";
 import groups from "./routes/groups";
 import requests from "./routes/requests";
@@ -75,6 +76,8 @@ api.get("/me", async (c) => {
       applications: s.selfServiceApplications,
       groups: s.selfServiceGroups,
       requests: s.accessRequests,
+      /** New accounts need approval: user pages then offer Deactivate. */
+      activation: s.activationRequired,
     })),
     launchable,
     canClaimAdmin: await canClaimAdmin(c),
@@ -142,10 +145,20 @@ api.put("/settings", requirePermission(P.settingsWrite), async (c) => {
   const db = c.get("db");
   const { brandingDefaults: _, ...before } = await settingsView(db);
   await savePortalSettings(db, patch);
+  // Approval counts from now: accounts that exist already keep signing in.
+  if (patch.activationRequired && !before.activationRequired) await startActivation(db);
   await saveBranding(db, look);
   await settingsChanged(c.env.DB);
   const { brandingDefaults: __, ...after } = await settingsView(db);
   await audit(c, "settings.update", "system", "settings", { from: before, to: after });
+  // The login action decides at sign-in, so it has to know. Saved either way; say so if it failed.
+  if (patch.activationRequired !== undefined || patch.autoActivateDomains !== undefined)
+    await pushActivationRules(db, c.get("auth0")).catch((e) => {
+      if (e instanceof HTTPException) throw e;
+      throw new HTTPException(502, {
+        message: `Saved, but Auth0 could not be told about the approval settings, so sign-in still follows the old ones. Save again to retry. (${e instanceof Error ? e.message : e})`,
+      });
+    });
   // A new name or login logo also goes to Auth0 (client names, login page): apply it now rather
   // than at the next hourly run. Deployments set up with `npm run bootstrap` are left alone.
   if (

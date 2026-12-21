@@ -39,8 +39,9 @@ function UsersPage() {
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
-  const { data, error, isLoading } = useGet<{ total: number; users: UserSummary[] }>(
-    `/users?q=${encodeURIComponent(debounced)}&page=${page}`,
+  const [waiting, setWaiting] = useState(false);
+  const { data, error, isLoading } = useGet<{ total: number; activationRequired: boolean; users: UserSummary[] }>(
+    `/users?q=${encodeURIComponent(debounced)}&page=${page}${waiting ? "&pending=1" : ""}`,
   );
   const pages = data ? Math.ceil(data.total / PAGE) : 0;
 
@@ -52,7 +53,23 @@ function UsersPage() {
       <Card flush>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
           <SearchInput value={q} onChange={setQ} placeholder="Search by email or name" className="w-full max-w-sm" />
-          {data && <span className="text-sm text-slate-500">{data.total} users</span>}
+          <div className="flex items-center gap-4">
+            {data?.activationRequired && (
+              <label className="flex items-center gap-2 text-sm text-slate-600">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-slate-900"
+                  checked={waiting}
+                  onChange={(e) => {
+                    setWaiting(e.target.checked);
+                    setPage(0);
+                  }}
+                />
+                Waiting for approval
+              </label>
+            )}
+            {data && <span className="text-sm text-slate-500">{data.total} users</span>}
+          </div>
         </div>
         <ErrorNote error={error} />
         <Table
@@ -81,7 +98,11 @@ function UsersPage() {
                 </div>
               </Td>
               <Td className="whitespace-nowrap text-slate-500">{timeAgo(u.lastLogin)}</Td>
-              <Td className="text-right">{u.blocked && <Badge tone="red">Blocked</Badge>}</Td>
+              <Td className="space-x-1 text-right whitespace-nowrap">
+                {u.activation === "pending" && <Badge tone="amber">Waiting for approval</Badge>}
+                {u.activation === "deactivated" && <Badge>Deactivated</Badge>}
+                {u.blocked && <Badge tone="red">Blocked</Badge>}
+              </Td>
             </tr>
           ))}
         </Table>

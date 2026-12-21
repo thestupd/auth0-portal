@@ -10,13 +10,19 @@
  *
  * The page also holds the site's name and branding (src/shared/branding.ts).
  */
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { type Db, settings } from "../db";
 import { BRANDING_KEYS, type StoredBranding, storedBrandingFrom } from "../shared/branding";
 import type { AppEnv } from "./context";
-import { PORTAL_SETTING_KEYS, type PortalSettings, portalSettingsFrom, selfServiceProblem } from "./policy";
+import {
+  type ActivationRules,
+  PORTAL_SETTING_KEYS,
+  type PortalSettings,
+  portalSettingsFrom,
+  selfServiceProblem,
+} from "./policy";
 
 export async function portalSettings(db: Db): Promise<PortalSettings> {
   const rows = await db
@@ -25,6 +31,22 @@ export async function portalSettings(db: Db): Promise<PortalSettings> {
     .where(inArray(settings.key, Object.values(PORTAL_SETTING_KEYS)));
   return portalSettingsFrom(Object.fromEntries(rows.map((r) => [r.key, r.value])));
 }
+
+const ACTIVATION_SINCE = "ACTIVATION_SINCE";
+
+/**
+ * The activation rules in effect (policy.ts activationState). Approval counts from the moment it
+ * was turned on, so accounts that existed then keep signing in.
+ */
+export async function activationRules(db: Db): Promise<ActivationRules> {
+  const s = await portalSettings(db);
+  if (!s.activationRequired) return { since: null, domains: s.autoActivateDomains };
+  const row = await db.query.settings.findFirst({ where: eq(settings.key, ACTIVATION_SINCE) });
+  return { since: row?.value || new Date(0).toISOString(), domains: s.autoActivateDomains };
+}
+
+/** Notes when approval was turned on; called when the switch goes from off to on. */
+export const startActivation = (db: Db) => put(db, ACTIVATION_SINCE, new Date().toISOString());
 
 const put = (db: Db, key: string, value: string) =>
   db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });

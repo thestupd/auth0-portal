@@ -260,6 +260,10 @@ export type PortalSettings = {
   groupLimit: number;
   /** Members may ask for the roles applications list as requestable. */
   accessRequests: boolean;
+  /** New accounts cannot sign in until someone activates them (see activationState). */
+  activationRequired: boolean;
+  /** Email domains whose verified accounts are activated without anyone approving, e.g. ["acme.com"]. */
+  autoActivateDomains: string[];
 };
 
 /** Everything off until an administrator turns it on. */
@@ -269,6 +273,8 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   selfServiceGroups: false,
   groupLimit: 10,
   accessRequests: false,
+  activationRequired: false,
+  autoActivateDomains: [],
 };
 
 /** Rows of the settings table these are kept in. */
@@ -278,6 +284,8 @@ export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
   selfServiceGroups: "SELF_SERVICE_GROUPS",
   groupLimit: "SELF_SERVICE_GROUP_LIMIT",
   accessRequests: "ACCESS_REQUESTS",
+  activationRequired: "ACTIVATION_REQUIRED",
+  autoActivateDomains: "AUTO_ACTIVATE_DOMAINS",
 };
 
 const LIMIT_MAX = 100;
@@ -296,13 +304,15 @@ export function portalSettingsFrom(stored: Record<string, string | undefined>): 
     selfServiceGroups: stored[k.selfServiceGroups] === "true",
     groupLimit: limitFrom(stored[k.groupLimit], d.groupLimit),
     accessRequests: stored[k.accessRequests] === "true",
+    activationRequired: stored[k.activationRequired] === "true",
+    autoActivateDomains: (stored[k.autoActivateDomains] ?? "").split(",").filter(Boolean),
   };
 }
 
 /** A change to the settings from the API: only known keys, switches as booleans, limits 1 to 100. Throws a message. */
 export function parsePortalSettings(body: Record<string, unknown>): Partial<PortalSettings> {
   const out: Partial<PortalSettings> = {};
-  for (const key of ["selfServiceApplications", "selfServiceGroups", "accessRequests"] as const) {
+  for (const key of ["selfServiceApplications", "selfServiceGroups", "accessRequests", "activationRequired"] as const) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") throw new Error(`${key} must be true or false`);
     out[key] = body[key];
@@ -314,7 +324,57 @@ export function parsePortalSettings(body: Record<string, unknown>): Partial<Port
       throw new Error(`${key} must be a whole number from 1 to ${LIMIT_MAX}`);
     out[key] = v;
   }
+  if (body.autoActivateDomains !== undefined) out.autoActivateDomains = parseDomains(body.autoActivateDomains);
   return out;
+}
+
+// --- activation: whether a new account may sign in before someone approves it ---
+
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * Email domains from the API: lowercase, without a leading "@", each a real domain name, no
+ * duplicates. Together at most 255 characters, the room Auth0 gives them. Throws a message.
+ */
+export function parseDomains(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.some((d) => typeof d !== "string"))
+    throw new Error("autoActivateDomains must be a list of domains");
+  const out: string[] = [];
+  for (const entry of raw as string[]) {
+    const d = entry.trim().toLowerCase().replace(/^@/, "");
+    if (!d) continue;
+    if (!DOMAIN.test(d)) throw new Error(`${entry.trim()} is not an email domain such as example.com`);
+    if (!out.includes(d)) out.push(d);
+  }
+  if (out.join(",").length > 255) throw new Error("Too many domains: together they must fit in 255 characters");
+  return out;
+}
+
+/** `since`: when approval was turned on (ISO), or null while every account may sign in. */
+export type ActivationRules = { since: string | null; domains: readonly string[] };
+export type ActivationState = "active" | "pending" | "deactivated";
+
+/**
+ * Whether an account may sign in. The login action (auth0/actions/rbac-claims.js, activationOf)
+ * applies the same rules at every sign-in; keep the two in step.
+ *
+ *   approval is off                                     active
+ *   someone activated or deactivated the account        as they said
+ *   created before approval was turned on               active (nobody is locked out by the switch)
+ *   verified email in an auto-activated domain          active
+ *   otherwise                                           pending, until someone activates it
+ */
+export function activationState(
+  user: { activated?: boolean; createdAt?: string | null; email?: string | null; emailVerified?: boolean },
+  rules: ActivationRules,
+): ActivationState {
+  if (!rules.since) return "active";
+  if (user.activated === true) return "active";
+  if (user.activated === false) return "deactivated";
+  if (user.createdAt && new Date(user.createdAt).getTime() < new Date(rules.since).getTime()) return "active";
+  const domain = user.email?.toLowerCase().split("@").pop() ?? "";
+  if (user.emailVerified && domain && rules.domains.includes(domain)) return "active";
+  return "pending";
 }
 
 /**

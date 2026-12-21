@@ -9,6 +9,7 @@
 import { and, count, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { applicationOwners, type Db, getDb, groupMembers, invites, userRoles } from "../db";
+import { pushActivationRules } from "./activation";
 import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
 import { adoptLinkedId } from "./linking";
@@ -197,6 +198,8 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
 export async function runScheduled(env: Env, cron: string) {
   const db = getDb(env.DB);
   const auth0 = new Auth0(env);
+  // Keeps the login action's copy of the approval rules right, e.g. after its client was made again.
+  await pushActivationRules(db, auth0).catch((e) => console.error(`activation rules not sent to Auth0: ${e}`));
   const expired = await expireAccess(db, auth0);
   const invited = await applyPendingInvites(db, auth0);
   const sync = cron === DAILY_CRON ? await syncAll(db, auth0) : null;

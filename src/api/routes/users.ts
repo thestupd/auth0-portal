@@ -3,25 +3,38 @@ import { type Context, Hono } from "hono";
 import { accessRequests, applicationOwners, groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
 import { P } from "../../shared/permissions";
 import { audit } from "../audit";
-import type { LogEvent } from "../auth0";
+import type { LogEvent, User } from "../auth0";
 import { type AppEnv, requirePermission } from "../context";
 import { assertMayGrantRoles } from "../grants";
 import { LinkError, linkAccounts } from "../linking";
-import { parseExpiry } from "../policy";
+import { type ActivationRules, activationState, parseExpiry } from "../policy";
+import { activationRules } from "../portal-settings";
 import { activeMember, reconcileUser, usersOfRoles } from "../reconcile";
 import { ADMIN_ROLE } from "../role-ops";
 import { bad, bool, jsonBody, str, strList } from "../validate";
 
 const route = new Hono<AppEnv>();
 
+const stateOf = (u: User, rules: ActivationRules) =>
+  activationState(
+    { activated: u.app_metadata?.activated, createdAt: u.created_at, email: u.email, emailVerified: u.email_verified },
+    rules,
+  );
+
 route.get("/", requirePermission(P.usersRead), async (c) => {
   const q = c.req.query("q") ?? "";
   const page = Math.max(0, Number(c.req.query("page") ?? 0) || 0);
-  const res = await c.get("auth0").searchUsers(q, page);
+  const rules = await activationRules(c.get("db"));
+  // ?pending=1: accounts that may be waiting for approval (the page still says which really are).
+  const pending = c.req.query("pending") === "1" && Boolean(rules.since);
+  const res = await c.get("auth0").searchUsers(q, page, { undecidedSince: pending ? rules.since : null });
   return c.json({
     total: res.total,
     page,
+    /** Whether new accounts need approval: the list then shows who waits. */
+    activationRequired: Boolean(rules.since),
     users: res.users.map((u) => ({
+      activation: stateOf(u, rules),
       userId: u.user_id,
       email: u.email ?? null,
       name: u.name ?? null,
@@ -91,6 +104,8 @@ export async function userAccess(c: Context<AppEnv>, userId: string, { full = tr
     name: user.name ?? null,
     picture: user.picture ?? null,
     blocked: Boolean(user.blocked),
+    /** "active", "pending" (waits for approval) or "deactivated"; always "active" while approval is off. */
+    activation: stateOf(user, await activationRules(db)),
     lastLogin: user.last_login ?? null,
     createdAt: user.created_at ?? null,
     connection: user.identities?.[0]?.connection ?? null,
@@ -123,6 +138,22 @@ export async function userAccess(c: Context<AppEnv>, userId: string, { full = tr
 }
 
 route.get("/:id", requirePermission(P.usersRead), async (c) => c.json(await userAccess(c, c.req.param("id"))));
+
+/**
+ * Activates or deactivates an account (body: { active }). Only means something while the portal's
+ * settings require approval: a deactivated account cannot sign in anywhere (src/api/activation.ts).
+ */
+route.put("/:id/activation", requirePermission(P.usersWrite), async (c) => {
+  const id = c.req.param("id");
+  const active = bool(await jsonBody(c), "active") ?? bad("active is required");
+  if (!active && id === c.get("caller").sub) bad("You cannot deactivate yourself");
+  if (!(await activationRules(c.get("db"))).since)
+    bad("Accounts need no approval: turn that on in Settings first, or block the user instead");
+  // Auth0 merges app_metadata, so groups and apps stay as they are.
+  await c.get("auth0").call("PATCH", `users/${encodeURIComponent(id)}`, { app_metadata: { activated: active } });
+  await audit(c, active ? "user.activate" : "user.deactivate", "user", id);
+  return c.json(await userAccess(c, id));
+});
 
 route.patch("/:id", requirePermission(P.usersWrite), async (c) => {
   const id = c.req.param("id");
