@@ -258,6 +258,8 @@ export type PortalSettings = {
   accessRequests: boolean;
   activationRequired: boolean;
   autoActivateDomains: string[];
+  tokenLifetimeDays: number;
+  m2mMonthlyQuota: number;
   /** What is stored; "" where the default applies. */
   branding: BrandingValues;
   brandingDefaults: BrandingValues;
@@ -292,3 +294,28 @@ export type RequestCatalog = {
 }[];
 /** Another application's service account that may call this application's API. */
 export type ExternalAccess = { clientId: string; name: string; app: string; permissions: string[] };
+
+export type Dashboard = {
+  month: string;
+  quota: number;
+  used: number;
+  projected: number;
+  internal: number;
+  failed: number;
+  tokenLifetimeDays: number;
+  countingSince: string | null;
+  collectedAt: string | null;
+  monthLogins: number;
+  monthFailedLogins: number;
+  monthSignups: number;
+  daily: { day: string; m2m: number; logins: number; failedLogins: number; signups: number }[];
+  topClients: { clientId: string; name: string; count: number; app: string | null; deleted: boolean }[];
+  totals: {
+    users: number;
+    groups: number;
+    roles: number;
+    applications: number;
+    serviceAccounts: number;
+    pendingRequests: number;
+  };
+};

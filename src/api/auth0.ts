@@ -7,7 +7,15 @@ import { HTTPException } from "hono/http-exception";
 // `Env` (Worker bindings) is the global type generated from cloudflare.config.ts into .cloudflare/types.
 
 export type Scope = { value: string; description?: string };
-export type ResourceServer = { id: string; name: string; identifier: string; scopes?: Scope[]; is_system?: boolean };
+export type ResourceServer = {
+  id: string;
+  name: string;
+  identifier: string;
+  scopes?: Scope[];
+  is_system?: boolean;
+  /** Seconds an access token for this API lasts. */
+  token_lifetime?: number;
+};
 export type Client = {
   client_id: string;
   name: string;
@@ -51,6 +59,8 @@ export type LogEvent = {
   description?: string;
   client_id?: string;
   client_name?: string;
+  /** For a token exchange: the API the token is for. */
+  audience?: string;
   connection?: string;
   ip?: string;
   user_id?: string;
@@ -216,6 +226,13 @@ export class Auth0 {
       "GET",
       `logs?${new URLSearchParams({ q: `client_id:"${clientId}"`, per_page: String(take), page: "0", sort: "date:-1" })}`,
     );
+
+  /** The oldest log event Auth0 still keeps, or undefined when there is none. */
+  oldestLog = async () =>
+    (await this.call<LogEvent[]>("GET", "logs?per_page=1&page=0&sort=date:1"))[0] as LogEvent | undefined;
+  /** Up to 100 log events after the one with this id, oldest first (Auth0's checkpoint paging). */
+  logsAfter = (logId: string) =>
+    this.call<LogEvent[]>("GET", `logs?${new URLSearchParams({ from: logId, take: "100" })}`);
 
   /** Signs the user out everywhere: ends Auth0 sessions and revokes refresh tokens. */
   async revokeSessions(id: string) {

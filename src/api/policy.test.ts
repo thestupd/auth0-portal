@@ -16,6 +16,7 @@ import {
   planChanges,
   planFrom,
   portalSettingsFrom,
+  projectMonth,
   roleAudiences,
   sameList,
   scopedRoleProblem,
@@ -27,6 +28,7 @@ import {
   tokenPermissions,
   ungrantablePortalPermissions,
   urlProblem,
+  usageMetric,
   withheldPortalPermissions,
 } from "./policy";
 
@@ -305,6 +307,8 @@ describe("portal settings", () => {
       accessRequests: false,
       activationRequired: false,
       autoActivateDomains: [],
+      tokenLifetimeDays: 7,
+      m2mMonthlyQuota: 1000,
     });
   });
 
@@ -426,5 +430,66 @@ describe("activation", () => {
       expect(() => parseDomains([bad])).toThrow(/not an email domain/);
     expect(() => parseDomains("fpt.com")).toThrow(/list of domains/);
     expect(() => parseDomains(Array.from({ length: 30 }, (_, i) => `domain-number-${i}.example.com`))).toThrow(/255/);
+  });
+});
+
+describe("machine tokens", () => {
+  const domains = ["acme.eu.auth0.com", "login.acme.com"];
+  const internal = ["mgmt-client"];
+
+  it("last 7 days and count against 1,000 a month unless the settings say otherwise", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.tokenLifetimeDays).toBe(7);
+    expect(DEFAULT_PORTAL_SETTINGS.m2mMonthlyQuota).toBe(1000);
+    expect(portalSettingsFrom({ TOKEN_LIFETIME_DAYS: "30", M2M_MONTHLY_QUOTA: "5000" })).toMatchObject({
+      tokenLifetimeDays: 30,
+      m2mMonthlyQuota: 5000,
+    });
+    expect(portalSettingsFrom({ TOKEN_LIFETIME_DAYS: "31", M2M_MONTHLY_QUOTA: "0" })).toMatchObject({
+      tokenLifetimeDays: 7,
+      m2mMonthlyQuota: 1000,
+    });
+    expect(parsePortalSettings({ tokenLifetimeDays: 1, m2mMonthlyQuota: 25000 })).toEqual({
+      tokenLifetimeDays: 1,
+      m2mMonthlyQuota: 25000,
+    });
+    expect(() => parsePortalSettings({ tokenLifetimeDays: 31 })).toThrow(/1 to 30/);
+    expect(() => parsePortalSettings({ tokenLifetimeDays: 0.5 })).toThrow(/1 to 30/);
+    expect(() => parsePortalSettings({ m2mMonthlyQuota: 0 })).toThrow(/whole number/);
+  });
+
+  it("count toward the quota when they are for one of the tenant's own APIs", () => {
+    expect(usageMetric({ type: "seccft", audience: "api://grafana", client_id: "sa1" }, domains, internal)).toBe("m2m");
+    expect(usageMetric({ type: "seccft", client_id: "sa1" }, domains, internal)).toBe("m2m");
+  });
+
+  it("do not count when they are for Auth0's own APIs", () => {
+    expect(
+      usageMetric(
+        { type: "seccft", audience: "https://acme.eu.auth0.com/api/v2/", client_id: "sa1" },
+        domains,
+        internal,
+      ),
+    ).toBe("m2m_internal");
+    expect(usageMetric({ type: "seccft", client_id: "mgmt-client" }, domains, internal)).toBe("m2m_internal");
+    // A look-alike host is somebody's own API.
+    expect(usageMetric({ type: "seccft", audience: "https://acme.eu.auth0.com.evil.test/" }, domains, internal)).toBe(
+      "m2m",
+    );
+  });
+
+  it("are told apart from sign-ins, failures and sign-ups, and other events are left out", () => {
+    expect(usageMetric({ type: "feccft" }, domains, internal)).toBe("m2m_failed");
+    expect(usageMetric({ type: "s" }, domains, internal)).toBe("login");
+    for (const type of ["f", "fp", "fu"]) expect(usageMetric({ type }, domains, internal)).toBe("login_failed");
+    expect(usageMetric({ type: "ss" }, domains, internal)).toBe("signup");
+    expect(usageMetric({ type: "slo" }, domains, internal)).toBeNull();
+  });
+
+  it("are projected to the end of the month at the rate so far", () => {
+    expect(projectMonth(300, new Date("2026-12-11T00:00:00Z"))).toBe(930);
+    expect(projectMonth(0, new Date("2026-12-11T00:00:00Z"))).toBe(0);
+    expect(projectMonth(28, new Date("2027-02-15T00:00:00Z"))).toBe(56);
+    // The first hour of a month does not divide by zero.
+    expect(Number.isFinite(projectMonth(5, new Date("2026-12-01T00:00:00Z")))).toBe(true);
   });
 });
