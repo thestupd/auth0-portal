@@ -10,6 +10,7 @@ import { and, count, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { applicationOwners, type Db, getDb, groupMembers, invites, userRoles } from "../db";
 import { pushActivationRules } from "./activation";
+import { applyApiAccessPolicy } from "./api-access";
 import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
 import { adoptLinkedId } from "./linking";
@@ -209,6 +210,11 @@ export async function runScheduled(env: Env, cron: string) {
     console.error(`token lifetime not applied: ${e}`);
     return null;
   });
+  // Keeps Auth0's API access policies and each application's own grant as the setting says.
+  const apiAccess = await applyApiAccessPolicy(db, auth0, env).catch((e) => {
+    console.error(`API access policy not applied: ${e}`);
+    return null;
+  });
   const expired = await expireAccess(db, auth0);
   const invited = await applyPendingInvites(db, auth0);
   const sync = cron === DAILY_CRON ? await syncAll(db, auth0) : null;
@@ -217,6 +223,7 @@ export async function runScheduled(env: Env, cron: string) {
       job: cron,
       usage,
       lifetimes,
+      apiAccess,
       expired,
       invited,
       sync: sync && { applied: sync.applied, drift: sync.drift.length, failed: sync.failed.length },

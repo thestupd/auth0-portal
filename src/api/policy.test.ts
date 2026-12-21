@@ -5,7 +5,9 @@ import {
   decidesByPermission,
   diffRoles,
   grantedScopes,
+  grantSubject,
   isActive,
+  isClientKind,
   issuedToPortal,
   laterExpiry,
   linkProblem,
@@ -310,6 +312,7 @@ describe("portal settings", () => {
       autoActivateDomains: [],
       tokenLifetimeDays: 7,
       m2mMonthlyQuota: 1000,
+      requireApiGrants: false,
     });
   });
 
@@ -512,5 +515,35 @@ describe("issuedToPortal", () => {
     expect(issuedToPortal({ sub: "google-oauth2|1", azp: "" }, portal)).toBe(false);
     expect(issuedToPortal({ sub: "google-oauth2|1", azp: ["spa-client"] }, portal)).toBe(false);
     expect(issuedToPortal({ sub: "google-oauth2|1", azp: "spa-client" }, [])).toBe(false);
+  });
+});
+
+describe("one application calling another", () => {
+  const admin = (p: string) => ["applications:write", "roles:assign"].includes(p);
+  const assigner = (p: string) => p === "roles:assign";
+
+  it("is a request for a client, decided like any change to what a machine may do", () => {
+    for (const kind of ["service", "application", "delegated"] as const) {
+      expect(isClientKind(kind)).toBe(true);
+      expect(decidesByPermission(kind, admin)).toBe(true);
+      expect(decidesByPermission(kind, assigner)).toBe(false);
+    }
+    for (const kind of ["user", "group"] as const) {
+      expect(isClientKind(kind)).toBe(false);
+      expect(decidesByPermission(kind, assigner)).toBe(true);
+    }
+  });
+
+  it("ends in a client grant as itself, or a user grant when it acts for its signed-in users", () => {
+    expect(grantSubject("application")).toBe("client");
+    expect(grantSubject("service")).toBe("client");
+    expect(grantSubject("delegated")).toBe("user");
+  });
+
+  it("needs no approval for signed-in users until the setting says so", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.requireApiGrants).toBe(false);
+    expect(portalSettingsFrom({ REQUIRE_API_GRANTS: "true" }).requireApiGrants).toBe(true);
+    expect(parsePortalSettings({ requireApiGrants: true })).toEqual({ requireApiGrants: true });
+    expect(() => parsePortalSettings({ requireApiGrants: "yes" })).toThrow(/true or false/);
   });
 });

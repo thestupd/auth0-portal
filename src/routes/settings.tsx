@@ -110,9 +110,21 @@ function Settings() {
               checked={form.accessRequests}
               onChange={(v) => setForm({ ...form, accessRequests: v })}
               title="Members can request access"
-              hint="Anyone signed in can ask for a role that an application lists as requestable: for themselves, for a group they own, or for a service account of an application they manage. The application's owner approves or denies. Nothing is given without that decision."
+              hint="Anyone signed in can ask for a role that an application lists as requestable: for themselves, for a group they own, or for an application they manage. The application's owner approves or denies. Nothing is given without that decision."
             />
           </div>
+        </Card>
+
+        <Card
+          title="Between applications"
+          description="One application calling another's API. As itself (with its own client id and secret) always needs the other application's owner to approve a request."
+        >
+          <Switch
+            checked={form.requireApiGrants}
+            onChange={(v) => setForm({ ...form, requireApiGrants: v })}
+            title="Acting for signed-in users needs approval"
+            hint="Off, as Auth0 works by itself: any application can get a token for any other application's API for whoever is signed in to it, limited only by what that person may do there. On: only after the other application's owner approved a request, and only for the permissions approved. Applies to every application's API at once; each application keeps full use of its own. Sign-in to an application made outside the portal that asks for a portal application's API stops working until it is approved."
+          />
         </Card>
 
         <Card
@@ -149,7 +161,7 @@ function Settings() {
 
         <Card
           title="Machine tokens"
-          description="Auth0 allows a limited number of machine tokens a month, shared by every service account. The Dashboard shows how many are used."
+          description="Auth0 allows a limited number of machine tokens a month, shared by every application that calls as itself. The Dashboard shows how many are used."
         >
           <div className="grid gap-5 sm:grid-cols-2">
             <Field

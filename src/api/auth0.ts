@@ -15,6 +15,11 @@ export type ResourceServer = {
   is_system?: boolean;
   /** Seconds an access token for this API lasts. */
   token_lifetime?: number;
+  /**
+   * Which clients may get this API's tokens. For people: "allow_all" (any client of the tenant,
+   * Auth0's default) or "require_client_grant" (only clients holding a user grant here).
+   */
+  subject_type_authorization?: { user?: { policy?: string }; client?: { policy?: string } };
 };
 export type Client = {
   client_id: string;
@@ -26,8 +31,18 @@ export type Client = {
   client_metadata?: Record<string, string>;
   logo_uri?: string;
 };
-/** Lets a machine client get access tokens for one API, with these scopes (client-credentials grant). */
-export type ClientGrant = { id: string; client_id: string; audience: string; scope: string[] };
+/**
+ * Lets a client get access tokens for one API, with these scopes: as itself with the
+ * client-credentials grant (subject_type "client", also when Auth0 leaves the field out), or for
+ * the person signed in to it ("user"). A client can hold one of each on an API.
+ */
+export type ClientGrant = {
+  id: string;
+  client_id: string;
+  audience: string;
+  scope: string[];
+  subject_type?: "client" | "user";
+};
 export type Role = { id: string; name: string; description?: string };
 export type RolePermission = { permission_name: string; resource_server_identifier: string; description?: string };
 export type User = {

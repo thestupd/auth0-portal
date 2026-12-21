@@ -9,6 +9,8 @@
  *   service  a service account of an application they manage: on approval it may call the role's
  *            application with the permissions the role holds at that moment (a client grant on
  *            that API; later changes to the role do not follow)
+ *   application  an application they manage, as itself: the same, for its own client id and secret
+ *   delegated    an application they manage, acting for whoever is signed in to it (api-access.ts)
  *
  * Whoever could give the role directly decides: the owner of the role's application, or the portal
  * permissions for it (policy.ts decidesByPermission). Approving does exactly what giving it by hand
@@ -19,19 +21,29 @@ import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { accessRequests, groupMembers, groupRoles, groups, roleApplications, userRoles } from "../../db";
-import { audienceOf, P } from "../../shared/permissions";
+import { audienceOf, P, PORTAL_APP } from "../../shared/permissions";
+import { allowClientCredentials, clientOr400, grantOf, setGrant } from "../api-access";
 import { audit } from "../audit";
-import type { ClientGrant } from "../auth0";
 import { type AppEnv, can } from "../context";
 import { assertMayGrantRoles, ownable, ownedAppKeys } from "../grants";
-import { decidesByPermission, grantedScopes, isActive, PENDING_REQUEST_LIMIT, parseExpiry } from "../policy";
+import {
+  decidesByPermission,
+  grantedScopes,
+  grantSubject,
+  isActive,
+  PENDING_REQUEST_LIMIT,
+  parseExpiry,
+  type RequestKind,
+} from "../policy";
 import { portalSettings } from "../portal-settings";
 import { groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
-import { findAccount, grantOf } from "../service-accounts";
+import { findAccount } from "../service-accounts";
 import { bad, jsonBody, str } from "../validate";
 import { listApplications } from "./applications";
 
 type Row = typeof accessRequests.$inferSelect;
+
+const KINDS: readonly RequestKind[] = ["user", "group", "service", "application", "delegated"];
 
 const route = new Hono<AppEnv>();
 
@@ -98,8 +110,9 @@ route.get("/catalog", async (c) => {
 });
 
 /**
- * Asks for a role. Body: { roleId, reason, kind: "user" | "group" | "service", and for a person
- * expiresAt?, for a group groupId, for a service account app + clientId }.
+ * Asks for a role. Body: { roleId, reason, kind, and for a person ("user") expiresAt?, for a
+ * "group" groupId, for a "service" account app + clientId, for an "application" itself or one
+ * acting for its signed-in users ("delegated") app }.
  */
 route.post("/", async (c) => {
   await assertEnabled(c);
@@ -109,8 +122,8 @@ route.post("/", async (c) => {
   const b = await jsonBody(c);
   const roleId = str(b, "roleId", { required: true, max: 100 }) as string;
   const reason = str(b, "reason", { required: true, max: 500 }) as string;
-  const kind = str(b, "kind", { required: true }) as string;
-  if (kind !== "user" && kind !== "group" && kind !== "service") return bad("kind must be user, group or service");
+  const kind = str(b, "kind", { required: true }) as RequestKind;
+  if (!KINDS.includes(kind)) return bad(`kind must be one of ${KINDS.join(", ")}`);
 
   const scope = await db.query.roleApplications.findFirst({ where: eq(roleApplications.roleId, roleId) });
   const role = (await auth0.roles()).find((r) => r.id === roleId);
@@ -149,19 +162,35 @@ route.post("/", async (c) => {
     subject = { id: g.id, label: g.name, app: null };
   } else {
     const app = str(b, "app", { required: true, max: 100 }) as string;
-    const clientId = str(b, "clientId", { required: true, max: 100 }) as string;
     if (app === scope.appKey)
-      bad("A service account of this application gets its permissions on the application's page");
-    // Changing what a machine may do is for whoever manages its service accounts.
+      bad(
+        kind === "service"
+          ? "A service account of this application gets its permissions on the application's page"
+          : "An application needs no approval to call itself",
+      );
+    // Changing what a machine or an application may do is for whoever manages it.
     const manages =
       (can(caller, P.applicationsWrite) && can(caller, P.rolesAssign)) ||
       (ownable(c.env, app) && (await ownedAppKeys(c)).includes(app));
     if (!manages)
       throw new HTTPException(403, {
-        message: "You can ask for a service account only when you manage its application",
+        message: "You can ask for an application or its service account only when you manage that application",
       });
-    const client = await findAccount(auth0, app, clientId);
-    subject = { id: client.client_id, label: client.name, app };
+    if (kind === "service") {
+      if (app !== PORTAL_APP)
+        bad("Service accounts are being retired: ask for the application itself (kind application)");
+      const client = await findAccount(auth0, app, str(b, "clientId", { required: true, max: 100 }) as string);
+      subject = { id: client.client_id, label: client.name, app };
+    } else {
+      if (kind === "delegated" && !(await portalSettings(db)).requireApiGrants)
+        bad(
+          "Nothing to ask for: an application may already act for its signed-in users on any other application. An administrator can require approval in Settings.",
+        );
+      const from = (await listApplications(auth0)).find((a) => a.key === app);
+      if (!from) throw new HTTPException(404, { message: `Application ${app} not found` });
+      if (!from.client) clientOr400(undefined, app);
+      subject = { id: from.client?.clientId as string, label: from.name, app };
+    }
   }
 
   const waiting = await db
@@ -264,18 +293,27 @@ route.post("/:id/approve", async (c) => {
       await audit(c, "group.roles.set", "group", r.subjectId, { added: [r.roleId], removed: [], request: r.id });
     } else {
       const audience = audienceOf(r.appKey);
-      await findAccount(auth0, r.subjectApp as string, r.subjectId);
-      const grant = await grantOf(auth0, audience, r.subjectId);
+      if (r.kind === "service") await findAccount(auth0, r.subjectApp as string, r.subjectId);
+      else {
+        // Still that application's own client: it may have been deleted and made again since.
+        const from = (await listApplications(auth0)).find((a) => a.key === r.subjectApp);
+        if (from?.client?.clientId !== r.subjectId)
+          bad(`${r.subjectApp} no longer has the sign-in client this was asked for. Deny this request.`);
+      }
+      const subject = grantSubject(r.kind);
+      const grant = await grantOf(auth0, audience, r.subjectId, subject);
       const { scope: wanted, added } = grantedScopes(
         grant?.scope ?? [],
         await auth0.rolePermissions(r.roleId),
         audience,
       );
-      if (grant) await auth0.call<ClientGrant>("PATCH", `client-grants/${grant.id}`, { scope: wanted });
-      else await auth0.call<ClientGrant>("POST", "client-grants", { client_id: r.subjectId, audience, scope: wanted });
+      // To call as itself, the application's client must be allowed to ask for a token that way.
+      if (r.kind === "application") await allowClientCredentials(auth0, r.subjectId);
+      await setGrant(auth0, audience, r.subjectId, subject, wanted, grant);
       await audit(c, "external-access.grant", "application", r.appKey, {
         clientId: r.subjectId,
         from: r.subjectApp,
+        kind: r.kind,
         added,
         request: r.id,
       });

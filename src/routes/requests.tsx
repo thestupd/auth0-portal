@@ -36,7 +36,14 @@ import { P } from "@/shared/permissions";
 export const Route = createFileRoute("/requests")({ component: Requests });
 
 const TONE = { pending: "amber", approved: "green", denied: "red", cancelled: "slate" } as const;
-const KIND = { user: "Person", group: "Group", service: "Service account" } as const;
+const KIND = {
+  user: "Person",
+  group: "Group",
+  service: "Service account",
+  application: "Application, as itself",
+  delegated: "Application, for its signed-in users",
+} as const;
+const forApp = (kind: AccessRequest["kind"]) => kind === "service" || kind === "application" || kind === "delegated";
 
 const blank = {
   kind: "user" as AccessRequest["kind"],
@@ -92,7 +99,8 @@ function Requests() {
     form &&
     form.roleId &&
     form.reason.trim() &&
-    (form.kind === "user" || (form.kind === "group" ? form.groupId : form.clientId));
+    (form.kind === "user" ||
+      (form.kind === "group" ? form.groupId : form.kind === "service" ? form.clientId : form.fromApp));
   const askButton = data.enabled && (
     <Button icon={<Plus className="h-4 w-4" />} onClick={() => setForm(blank)}>
       Request access
@@ -103,7 +111,7 @@ function Requests() {
       <span className="block font-medium text-slate-900">{r.subjectLabel}</span>
       <span className="block text-xs text-slate-500">
         {KIND[r.kind]}
-        {r.subjectApp && ` of ${r.subjectApp}`}
+        {r.subjectApp && r.kind === "service" && ` of ${r.subjectApp}`}
         {r.expiresAt && ` · until ${new Date(r.expiresAt).toLocaleDateString()}`}
       </span>
     </>
@@ -236,6 +244,7 @@ function Requests() {
               ...(form.kind === "user" ? { expiresAt: endOfDay(form.end) } : {}),
               ...(form.kind === "group" ? { groupId: form.groupId } : {}),
               ...(form.kind === "service" ? { app: form.fromApp, clientId: form.clientId } : {}),
+              ...(form.kind === "application" || form.kind === "delegated" ? { app: form.fromApp } : {}),
             },
             { onSuccess: () => setForm(null) },
           );
@@ -252,7 +261,12 @@ function Requests() {
                 <option value="user">Me</option>
                 {ownGroups.length > 0 && <option value="group">A group I own</option>}
                 {(managesAll || (me?.ownedApps.length ?? 0) > 0) && (
-                  <option value="service">A service account of my application</option>
+                  <>
+                    <option value="application">My application, as itself</option>
+                    {me?.selfService.apiGrants && (
+                      <option value="delegated">My application, for its signed-in users</option>
+                    )}
+                  </>
                 )}
               </Select>
             </Field>
@@ -268,9 +282,18 @@ function Requests() {
                 </Select>
               </Field>
             )}
-            {form.kind === "service" && (
+            {forApp(form.kind) && (
               <>
-                <Field label="My application">
+                <Field
+                  label="My application"
+                  hint={
+                    form.kind === "application"
+                      ? "It calls with its own client id and secret, and gets the permissions the role holds when the request is approved. These are machine tokens."
+                      : form.kind === "delegated"
+                        ? "It calls for whoever is signed in to it: never more than the role's permissions, and never more than that person holds."
+                        : undefined
+                  }
+                >
                   <Select
                     value={form.fromApp}
                     onChange={(e) => setForm({ ...form, fromApp: e.target.value, clientId: "" })}
@@ -283,24 +306,26 @@ function Requests() {
                     ))}
                   </Select>
                 </Field>
-                <Field
-                  label="Service account"
-                  hint="It gets the permissions the role holds when the request is approved."
-                >
-                  <Select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })}>
-                    <option value="">
-                      {form.fromApp ? "Choose a service account" : "Choose an application first"}
-                    </option>
-                    {(accounts.data ?? []).map((s) => (
-                      <option key={s.clientId} value={s.clientId}>
-                        {s.name}
+                {form.kind === "service" && (
+                  <Field
+                    label="Service account"
+                    hint="It gets the permissions the role holds when the request is approved."
+                  >
+                    <Select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })}>
+                      <option value="">
+                        {form.fromApp ? "Choose a service account" : "Choose an application first"}
                       </option>
-                    ))}
-                  </Select>
-                </Field>
+                      {(accounts.data ?? []).map((s) => (
+                        <option key={s.clientId} value={s.clientId}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
               </>
             )}
-            <Field label="Application">
+            <Field label={forApp(form.kind) ? "Application to call" : "Application"}>
               <Select value={form.app} onChange={(e) => setForm({ ...form, app: e.target.value, roleId: "" })}>
                 <option value="">
                   {catalog.isLoading
@@ -310,7 +335,7 @@ function Requests() {
                       : "No application offers a role yet"}
                 </option>
                 {(catalog.data ?? [])
-                  .filter((a) => form.kind !== "service" || a.key !== form.fromApp)
+                  .filter((a) => !forApp(form.kind) || a.key !== form.fromApp)
                   .map((a) => (
                     <option key={a.key} value={a.key}>
                       {a.name}

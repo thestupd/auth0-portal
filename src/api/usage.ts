@@ -86,7 +86,7 @@ export async function collectUsage(db: Db, auth0: Auth0, env: Env): Promise<numb
 }
 
 /** The application APIs: every `api://` one but the portal's own. */
-const applicationApis = async (auth0: Auth0, env: Env) =>
+export const applicationApis = async (auth0: Auth0, env: Env) =>
   (await auth0.resourceServers()).filter(
     (s) => s.identifier.startsWith(AUDIENCE_PREFIX) && s.identifier !== portalAudience(env),
   );
@@ -173,7 +173,8 @@ export async function dashboard(db: Db, auth0: Auth0, env: Env) {
         ...c,
         name: client?.name ?? c.name ?? c.clientId,
         /** The application a service account belongs to; null for any other machine client. */
-        app: client?.client_metadata?.[SERVICE_ACCOUNT_OF] ?? null,
+        // A service account's application, or the application whose own client this is.
+        app: client?.client_metadata?.[SERVICE_ACCOUNT_OF] ?? client?.client_metadata?.app_identifier ?? null,
         deleted: !client,
       };
     });

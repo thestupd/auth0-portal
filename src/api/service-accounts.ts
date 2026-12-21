@@ -16,11 +16,21 @@ import type { Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { P, PORTAL_APP, type PortalPermission } from "../shared/permissions";
+import {
+  allowClientCredentials,
+  apiAccessOf,
+  appOfClient,
+  clientOr400,
+  grantOf,
+  setGrant,
+  subjectOf,
+} from "./api-access";
 import { audit } from "./audit";
 import type { Auth0, Client, ClientGrant, ResourceServer } from "./auth0";
 import { type AppEnv, can } from "./context";
 import { ownable, ownedAppKeys } from "./grants";
 import { withheldPortalPermissions } from "./policy";
+import { portalSettings } from "./portal-settings";
 import { bad, jsonBody, str, strList } from "./validate";
 
 export const SERVICE_ACCOUNT_OF = "service_account_for";
@@ -54,7 +64,7 @@ export async function listServiceAccounts(auth0: Auth0, key: string, audience: s
     .map((c) =>
       toAccount(
         c,
-        grants.find((g) => g.client_id === c.client_id),
+        grants.find((g) => g.client_id === c.client_id && subjectOf(g) === "client"),
       ),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -92,14 +102,6 @@ export async function findAccount(auth0: Auth0, key: string, clientId: string) {
   return client;
 }
 
-export async function grantOf(auth0: Auth0, audience: string, clientId: string) {
-  const grants = await auth0.all<ClientGrant>(
-    `client-grants?audience=${encodeURIComponent(audience)}&client_id=${encodeURIComponent(clientId)}`,
-    "client_grants",
-  );
-  return grants[0];
-}
-
 function checkKnown(rs: ResourceServer, wanted: string[]) {
   const known = new Set((rs.scopes ?? []).map((s) => s.value));
   const unknown = wanted.filter((p) => !known.has(p));
@@ -127,7 +129,7 @@ const credentials = (c: Context<AppEnv>, clientId: string, clientSecret: string,
  */
 export function serviceAccountRoutes(
   route: Hono<AppEnv>,
-  findApp: (auth0: Auth0, key: string) => Promise<{ rs: ResourceServer }>,
+  findApp: (auth0: Auth0, key: string) => Promise<{ rs: ResourceServer; client?: Client }>,
 ) {
   // Giving a machine permissions is like granting a role: applications:write and roles:assign, or
   // the application's owner, who gives its roles anyway (never for the portal's own application).
@@ -155,6 +157,13 @@ export function serviceAccountRoutes(
 
   route.post("/:key/service-accounts", manage, async (c) => {
     const key = c.req.param("key");
+    // An application now calls as itself, with its own client id and secret (api-access.ts), so it
+    // gets no new service accounts; the ones it has keep working until deleted. The portal has no
+    // client with a secret, so a machine that calls the portal's API still needs one.
+    if (key !== PORTAL_APP)
+      bad(
+        "Applications no longer get service accounts: give the application itself the permissions, under API access on its page.",
+      );
     const b = await jsonBody(c);
     const name = str(b, "name", { required: true, max: 100 }) as string;
     const description = str(b, "description", { max: 140 }) ?? "";
@@ -256,8 +265,9 @@ export function serviceAccountRoutes(
   });
 
   /**
-   * Service accounts of other applications that may call this one's API: each was given
-   * permissions here through an approved access request (src/api/routes/requests.ts).
+   * Clients of other applications that may call this one's API: a service account, the application
+   * itself, or the application acting for its signed-in users. Each was given its permissions here
+   * through an approved access request (src/api/routes/requests.ts).
    */
   route.get("/:key/external-access", guard(P.applicationsRead), async (c) => {
     const key = c.req.param("key");
@@ -267,28 +277,93 @@ export function serviceAccountRoutes(
     const out = [];
     for (const g of grants) {
       const client = clients.find((cl) => cl.client_id === g.client_id);
-      const from = client?.client_metadata?.[SERVICE_ACCOUNT_OF];
-      if (!client || !from || from === key) continue;
-      out.push({ clientId: client.client_id, name: client.name, app: from, permissions: [...g.scope].sort() });
+      if (!client) continue;
+      const account = client.client_metadata?.[SERVICE_ACCOUNT_OF];
+      const from = account ?? appOfClient(client);
+      if (!from || from === key) continue;
+      out.push({
+        clientId: client.client_id,
+        name: client.name,
+        app: from,
+        kind: account ? "service" : subjectOf(g) === "user" ? "delegated" : "application",
+        permissions: [...g.scope].sort(),
+      });
     }
-    return c.json(out.sort((a, b) => a.name.localeCompare(b.name)));
+    return c.json(out.sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind)));
   });
 
-  /** Takes another application's service account off this API. Tokens already issued run out on their own. */
+  /**
+   * Takes another application's client off this API. `?kind=delegated` removes what it may do for
+   * its signed-in users; otherwise what it may do as itself. Tokens already issued run out on their own.
+   */
   route.delete("/:key/external-access/:clientId", manage, async (c) => {
     const key = c.req.param("key");
     const clientId = c.req.param("clientId");
+    const delegated = c.req.query("kind") === "delegated";
     const auth0 = c.get("auth0");
     const { rs } = await findApp(auth0, key);
-    const grant = await grantOf(auth0, rs.identifier, clientId);
+    const grant = await grantOf(auth0, rs.identifier, clientId, delegated ? "user" : "client");
     const client = (await auth0.clients()).find((cl) => cl.client_id === clientId);
-    const from = client?.client_metadata?.[SERVICE_ACCOUNT_OF];
-    // Only another application's service account: this one's own are managed above.
+    const from = client?.client_metadata?.[SERVICE_ACCOUNT_OF] ?? (client && appOfClient(client));
+    // Only another application's client: this one's own are managed above.
     if (!grant || !from || from === key)
       throw new HTTPException(404, { message: "No such access to this application" });
     await auth0.call("DELETE", `client-grants/${grant.id}`);
-    await audit(c, "external-access.revoke", "application", key, { clientId, from, permissions: grant.scope });
+    await audit(c, "external-access.revoke", "application", key, {
+      clientId,
+      from,
+      kind: delegated ? "delegated" : "client",
+      permissions: grant.scope,
+    });
     return c.body(null, 204);
+  });
+
+  /**
+   * What this application's own client may call: other applications' APIs, as itself or for its
+   * signed-in users (api-access.ts). Asked for on the Requests page.
+   */
+  route.get("/:key/api-access", guard(P.applicationsRead), async (c) => {
+    const key = c.req.param("key");
+    const auth0 = c.get("auth0");
+    const { rs, client } = await findApp(auth0, key);
+    return c.json({
+      hasClient: Boolean(client),
+      clientId: client?.client_id ?? null,
+      audience: rs.identifier,
+      /** What the application may do on its own API as itself, without anyone signed in. */
+      own: client ? [...((await grantOf(auth0, rs.identifier, client.client_id))?.scope ?? [])].sort() : [],
+      /** Whether acting for signed-in users needs approval (Settings); otherwise Auth0 allows it to any application. */
+      enforced: (await portalSettings(c.get("db"))).requireApiGrants,
+      tokenUrl: `https://${c.env.AUTH0_LOGIN_DOMAIN}/oauth/token`,
+      access: client ? await apiAccessOf(auth0, key, client.client_id) : [],
+    });
+  });
+
+  /**
+   * Sets what the application may do on its own API as itself (client id and secret, no one signed
+   * in): what a service account used to be for. Body: { permissions }. None takes it away.
+   */
+  route.put("/:key/api-access/own", manage, async (c) => {
+    const key = c.req.param("key");
+    if (key === PORTAL_APP) bad("The portal has no client with a secret: use a service account");
+    const permissions = [...new Set(strList(await jsonBody(c), "permissions") ?? [])].sort();
+    const auth0 = c.get("auth0");
+    const { rs, client } = await findApp(auth0, key);
+    checkKnown(rs, permissions);
+    const clientId = clientOr400(client, key).client_id;
+    const grant = await grantOf(auth0, rs.identifier, clientId);
+    if (!permissions.length) {
+      if (grant) await auth0.call("DELETE", `client-grants/${grant.id}`);
+    } else {
+      await allowClientCredentials(auth0, clientId);
+      await setGrant(auth0, rs.identifier, clientId, "client", permissions, grant);
+    }
+    await audit(c, "application.machine-access.set", "application", key, {
+      clientId,
+      permissions,
+      before: [...(grant?.scope ?? [])].sort(),
+    });
+    return c.json({ own: permissions });
   });
 
   route.delete("/:key/service-accounts/:clientId", guard(P.applicationsWrite), async (c) => {

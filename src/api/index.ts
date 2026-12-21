@@ -7,6 +7,7 @@ import { BRANDING, branding, parseBranding } from "../shared/branding";
 import { P } from "../shared/permissions";
 import { VERSION } from "../shared/version";
 import { pushActivationRules } from "./activation";
+import { applyApiAccessPolicy } from "./api-access";
 import { actorOf, audit } from "./audit";
 import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
 import { type AppEnv, authenticate, requirePermission } from "./context";
@@ -81,6 +82,8 @@ api.get("/me", async (c) => {
       requests: s.accessRequests,
       /** New accounts need approval: user pages then offer Deactivate. */
       activation: s.activationRequired,
+      /** Acting for signed-in users on another application needs approval: Requests then offers it. */
+      apiGrants: s.requireApiGrants,
     })),
     launchable,
     canClaimAdmin: await canClaimAdmin(c),
@@ -159,6 +162,16 @@ api.put("/settings", requirePermission(P.settingsWrite), async (c) => {
     await applyTokenLifetime(db, c.get("auth0"), c.env).catch((e) => {
       throw new HTTPException(502, {
         message: `Saved, but Auth0 could not be given the new token lifetime. It is applied again within the hour. (${e instanceof Error ? e.message : e})`,
+      });
+    });
+  // Who may get application tokens for signed-in users is Auth0's to enforce: tell it now.
+  if (patch.requireApiGrants !== undefined && patch.requireApiGrants !== before.requireApiGrants)
+    await applyApiAccessPolicy(db, c.get("auth0"), c.env).catch(async (e) => {
+      // Half applied is worse than not at all: put the setting back, and Auth0 with it as far as it lets us.
+      await savePortalSettings(db, { requireApiGrants: before.requireApiGrants });
+      await applyApiAccessPolicy(db, c.get("auth0"), c.env).catch(() => {});
+      throw new HTTPException(502, {
+        message: `Auth0 did not accept the change, so approval for application access is ${before.requireApiGrants ? "still on" : "still off"}. Your Auth0 plan may not offer API access policies. (${e instanceof Error ? e.message : e})`,
       });
     });
   // The login action decides at sign-in, so it has to know. Saved either way; say so if it failed.

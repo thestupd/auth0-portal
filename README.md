@@ -141,7 +141,7 @@ for a minute), and each decision in the user's `app_metadata.activated`. If Auth
 none are cached, sign-in goes on. The action needs its newest code and the `read:clients` scope: both arrive
 with the next Auth0 setup (hourly job after a deploy, or `npm run bootstrap`).
 
-**Machine tokens and the Dashboard.** Every token a service account gets for one of your applications counts
+**Machine tokens and the Dashboard.** Every token an application or a service account gets as itself counts
 toward Auth0's monthly machine-token quota (1,000 on the free plan), shared by the whole tenant; once it is used
 up Auth0 refuses more until the next month. Tokens for Auth0's own Management API, which the portal and the
 login action use, do not count, and neither does anyone signing in. Two settings (_Machine tokens_):
@@ -164,12 +164,17 @@ role's page). Anyone signed in then asks under **Requests**, with a reason, for:
 
 - themselves, optionally until an end date;
 - a group they own (every member gets the role);
-- a service account of an application they manage. On approval it may call the role's application with the
-  permissions the role holds at that moment: a grant on that API, which later changes to the role do not
-  follow. The application page lists such access under _Access from other applications_ and removes it.
+- an application they manage, as itself. On approval it may call the role's application with its own client
+  id and secret and the permissions the role holds at that moment: a grant on that API, which later changes
+  to the role do not follow;
+- an application they manage, for its signed-in users (only when the settings require approval for that, see
+  **Application to application** below).
+
+The application page lists what it may call under _API access_, and what may call it under _Access from other
+applications_, where its owner removes it.
 
 The owner of the role's application decides, or whoever could give the role by hand: `roles:assign` for people
-and groups, `applications:write` and `roles:assign` for a service account. Approving does exactly what giving
+and groups, `applications:write` and `roles:assign` for an application. Approving does exactly what giving
 the role by hand does, and is in the audit log with the request. The requester can cancel while it waits, and at
 most 20 of one person's requests wait at a time. Only application roles can be requested, never the portal's own
 permissions or combination roles. There are no notifications: deciders see what waits for them under Requests.
@@ -214,8 +219,9 @@ What the design relies on, and what it leaves to you.
   token of whoever signed in to it.
 - **Your applications' APIs should do the same.** A token for `api://<your app>` can be requested by another
   application's sign-in client for a person who signs in to it. An API that only checks the audience and the
-  permissions accepts it. Check `azp` against the clients you expect (your app's sign-in client, its service
-  accounts), above all once members can register applications themselves.
+  permissions accepts it. Either turn on _Acting for signed-in users needs approval_ in the settings, so Auth0
+  refuses such a token unless the application's owner approved it, or check `azp` in the API against the
+  clients you expect. Do one of them before members can register applications themselves.
 - **An application's owner is trusted with that application**, not with others: they choose its sign-in
   URLs, read its client secret, and give its roles to anyone. Their launch URL appears under _My apps_ for
   everyone they give access. Turn on _Members can register applications_ only where every member may be
@@ -236,11 +242,48 @@ Report a vulnerability as [SECURITY.md](SECURITY.md) says.
 The version a deployment runs is at the foot of the sidebar and in `GET /api/config` (`version`), which needs
 no sign-in.
 
+## Application to application
+
+An application has one identity: its sign-in client. With that client id and secret it signs people in, and
+it calls APIs without a person. Its page has an **API access** card:
+
+- **Its own API, as itself.** The owner picks which of the application's permissions it holds without anyone
+  signed in, for its own jobs, scripts and CI.
+- **Another application, as itself.** Asked for under **Requests** (_My application, as itself_) by naming one
+  of the other application's requestable roles; that application's owner approves. It then gets the role's
+  permissions of that moment on that API.
+- **Another application, for its signed-in users.** By itself Auth0 gives any application a token for any
+  other application's API for whoever is signed in to it, holding what that person may do there. With the
+  setting _Acting for signed-in users needs approval_ on, Auth0 refuses unless the other application's owner
+  approved a request (_My application, for its signed-in users_); the token then holds no more than was
+  approved and no more than the person holds.
+
+How it is kept in Auth0 (`src/api/api-access.ts`):
+
+- Calling as itself is the client-credentials grant: `https://$AUTH0_LOGIN_DOMAIN/oauth/token` with
+  `grant_type=client_credentials`, the application's client id and secret and `audience=api://<key>`. The portal
+  turns that grant on for the client when it is first needed. The permissions are in the token's `scope` and
+  `permissions` claims. Each such token counts toward the monthly machine tokens: keep it until it runs out.
+- Each permission to call is a client grant on the API being called: `subject_type` `client` for the
+  application as itself, `user` for its signed-in users.
+- The setting changes each application API's access policy for people to `require_client_grant`
+  ([Auth0: API access policies](https://auth0.com/docs/get-started/apis/api-access-policies-for-applications)),
+  after giving every application a user grant on its own API with all its permissions, so its own sign-in is
+  not narrowed. Saving applies it at once and the hourly job keeps it so. If Auth0 refuses (a plan without the
+  feature), the setting is put back. The portal's own API is left out: it checks the client itself.
+- With the setting on, a client made outside the portal that asks for a portal application's API for its users
+  is refused until it holds a grant.
+- One secret now does both jobs. Whoever holds it has the application's machine permissions, and replacing it
+  affects sign-in and machine calls together.
+- Deciding these requests, editing the application's own permissions and removing access need the application's
+  owner, or `applications:write` and `roles:assign`.
+
 ## Service accounts
 
-For scripts, CI and services that call an application's API without a person. Each application page has a
-**Service accounts** card: create one, pick which of the application's permissions it gets, copy its secret (shown
-once), rotate the secret, or delete it.
+**Retired for applications.** An application now calls as itself (above), so its page no longer makes service
+accounts. The ones made before keep working and stay listed, to rotate, edit or delete, until each caller has
+moved to the application's own client id and secret. **The portal still has them**: its own clients have no
+secret, so a script or CI job that calls the portal's `/api` uses a service account of `iam-portal`.
 
 - In Auth0 a service account is a `non_interactive` client (client-credentials grant only) tagged
   `client_metadata.service_account_for = <app key>`, with one client grant on `api://<key>` holding its permissions.
@@ -257,9 +300,6 @@ once), rotate the secret, or delete it.
   `create|read|update|delete:client_grants`.
 - Auth0 plans limit machine-to-machine tokens per month: cache tokens until they expire rather than asking per call.
   See **Machine tokens and the Dashboard** above for the token lifetime and for who is using them.
-- An application's owner can make up to 10 service accounts for it; `applications:write` can make more.
-- A service account can also be given access to another application through an approved access request
-  (**Access requests** above). That application's page lists it under _Access from other applications_.
 
 ## Access lifecycle
 

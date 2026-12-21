@@ -92,7 +92,7 @@ export type Me = UserDetail & {
   /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
   ownedApps: string[];
   /** What the portal's settings let every member do themselves. */
-  selfService: { applications: boolean; groups: boolean; requests: boolean; activation: boolean };
+  selfService: { applications: boolean; groups: boolean; requests: boolean; activation: boolean; apiGrants: boolean };
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -260,6 +260,7 @@ export type PortalSettings = {
   autoActivateDomains: string[];
   tokenLifetimeDays: number;
   m2mMonthlyQuota: number;
+  requireApiGrants: boolean;
   /** What is stored; "" where the default applies. */
   branding: BrandingValues;
   brandingDefaults: BrandingValues;
@@ -267,10 +268,11 @@ export type PortalSettings = {
 
 export type AccessRequest = {
   id: string;
-  kind: "user" | "group" | "service";
+  /** application: an application as itself; delegated: an application acting for its signed-in users. */
+  kind: "user" | "group" | "service" | "application" | "delegated";
   subjectId: string;
   subjectLabel: string;
-  /** For a service account: the application it belongs to. */
+  /** For a service account or an application: the application asking. */
   subjectApp: string | null;
   roleId: string;
   roleName: string;
@@ -292,8 +294,25 @@ export type RequestCatalog = {
   name: string;
   roles: { id: string; name: string; description: string }[];
 }[];
-/** Another application's service account that may call this application's API. */
-export type ExternalAccess = { clientId: string; name: string; app: string; permissions: string[] };
+/** Another application's client that may call this application's API. */
+export type ExternalAccess = {
+  clientId: string;
+  name: string;
+  app: string;
+  kind: "service" | "application" | "delegated";
+  permissions: string[];
+};
+/** What an application's own client may call besides its own API. */
+export type ApiAccess = {
+  hasClient: boolean;
+  clientId: string | null;
+  audience: string;
+  /** What the application may do on its own API as itself. */
+  own: string[];
+  enforced: boolean;
+  tokenUrl: string;
+  access: { app: string; name: string; kind: "application" | "delegated"; permissions: string[] }[];
+};
 
 export type Dashboard = {
   month: string;
