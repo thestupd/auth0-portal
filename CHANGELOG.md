@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/thestupd/auth0-portal/compare/v0.11.0...v0.12.0) (2026-12-21)
+
+
+### Features
+
+* the portal's own date picker, select, switch, checkbox and number controls ([#35](https://github.com/thestupd/auth0-portal/issues/35)) ([b483950](https://github.com/thestupd/auth0-portal/commit/b4839508b186c74f52c42360bd70ba420d3ed9ba))
+
 ## [0.11.0](https://github.com/thestupd/auth0-portal/compare/v0.10.0...v0.11.0) (2026-12-21)
 
 
