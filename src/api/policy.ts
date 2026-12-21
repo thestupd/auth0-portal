@@ -285,6 +285,12 @@ export type PortalSettings = {
   tokenLifetimeDays: number;
   /** The tenant's monthly machine-token quota at Auth0, for the dashboard (Auth0 does not report it). */
   m2mMonthlyQuota: number;
+  /**
+   * An application gets tokens for another application's API on behalf of its signed-in users only
+   * once that application's owner approved it (api-access.ts). Off: any application can, which is
+   * how Auth0 behaves by itself.
+   */
+  requireApiGrants: boolean;
 };
 
 /** Everything off until an administrator turns it on. */
@@ -298,6 +304,7 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   autoActivateDomains: [],
   tokenLifetimeDays: 7,
   m2mMonthlyQuota: 1000,
+  requireApiGrants: false,
 };
 
 /** Auth0 allows an API's tokens at most 30 days. */
@@ -315,6 +322,7 @@ export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
   autoActivateDomains: "AUTO_ACTIVATE_DOMAINS",
   tokenLifetimeDays: "TOKEN_LIFETIME_DAYS",
   m2mMonthlyQuota: "M2M_MONTHLY_QUOTA",
+  requireApiGrants: "REQUIRE_API_GRANTS",
 };
 
 const LIMIT_MAX = 100;
@@ -341,13 +349,20 @@ export function portalSettingsFrom(stored: Record<string, string | undefined>): 
     autoActivateDomains: (stored[k.autoActivateDomains] ?? "").split(",").filter(Boolean),
     tokenLifetimeDays: wholeFrom(stored[k.tokenLifetimeDays], TOKEN_LIFETIME_MAX_DAYS, d.tokenLifetimeDays),
     m2mMonthlyQuota: wholeFrom(stored[k.m2mMonthlyQuota], QUOTA_MAX, d.m2mMonthlyQuota),
+    requireApiGrants: stored[k.requireApiGrants] === "true",
   };
 }
 
 /** A change to the settings from the API: only known keys, switches as booleans, limits 1 to 100. Throws a message. */
 export function parsePortalSettings(body: Record<string, unknown>): Partial<PortalSettings> {
   const out: Partial<PortalSettings> = {};
-  for (const key of ["selfServiceApplications", "selfServiceGroups", "accessRequests", "activationRequired"] as const) {
+  for (const key of [
+    "selfServiceApplications",
+    "selfServiceGroups",
+    "accessRequests",
+    "activationRequired",
+    "requireApiGrants",
+  ] as const) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") throw new Error(`${key} must be true or false`);
     out[key] = body[key];
@@ -494,7 +509,19 @@ export function projectMonth(used: number, now: Date): number {
 /** The most requests one person may have waiting at a time. */
 export const PENDING_REQUEST_LIMIT = 20;
 
-export type RequestKind = "user" | "group" | "service";
+export type RequestKind = "user" | "group" | "service" | "application" | "delegated";
+
+/**
+ * Requests whose subject is a client of another application, not a person or a group:
+ *
+ *   service      one of its service accounts
+ *   application  the application itself, with its own client id and secret (machine tokens)
+ *   delegated    the application acting for whoever is signed in to it
+ */
+export const isClientKind = (kind: RequestKind) => kind === "service" || kind === "application" || kind === "delegated";
+
+/** The kind of Auth0 client grant a request for a client ends in. */
+export const grantSubject = (kind: RequestKind): "client" | "user" => (kind === "delegated" ? "user" : "client");
 
 /**
  * Who may decide a request, besides the owner of the role's application: whoever could give the
@@ -502,7 +529,7 @@ export type RequestKind = "user" | "group" | "service";
  * change to what a machine may do; for people and groups roles:assign.
  */
 export function decidesByPermission(kind: RequestKind, has: (permission: string) => boolean): boolean {
-  return kind === "service" ? has("applications:write") && has("roles:assign") : has("roles:assign");
+  return isClientKind(kind) ? has("applications:write") && has("roles:assign") : has("roles:assign");
 }
 
 /**

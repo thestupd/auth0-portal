@@ -12,6 +12,7 @@ import {
   PORTAL_PERMISSIONS,
   SLUG,
 } from "../../shared/permissions";
+import { syncOwnGrant } from "../api-access";
 import { audit } from "../audit";
 import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
 import { type AppEnv, can, requirePermission } from "../context";
@@ -181,6 +182,13 @@ route.post("/", async (c) => {
     scopes: [{ value: ACCESS_PERMISSION, description: `Sign in to ${name}` }],
   });
   const client = withClient ? await createClient(c.env, auth0, key, name, fields) : undefined;
+  // New APIs follow the setting at once; the hourly job would only get to them later.
+  if ((await portalSettings(c.get("db"))).requireApiGrants) {
+    await syncOwnGrant(c.get("db"), auth0, rs, client?.client_id);
+    await auth0.call("PATCH", `resource-servers/${rs.id}`, {
+      subject_type_authorization: { user: { policy: "require_client_grant" } },
+    });
+  }
   // Whoever creates an application owns it, until someone with applications:write names another owner.
   const caller = c.get("caller");
   const ownerId = caller.service ? null : caller.sub;
@@ -216,7 +224,8 @@ route.patch("/:key", async (c) => {
   if (client) {
     await auth0.call("PATCH", `clients/${client.client_id}`, clientBody(key, name, fields));
   } else if (b.createClient === true) {
-    await createClient(c.env, auth0, key, name, fields);
+    const made = await createClient(c.env, auth0, key, name, fields);
+    await syncOwnGrant(c.get("db"), auth0, rs, made.client_id);
   }
   await audit(c, "application.update", "application", key, { name, ...fields });
   const fresh = await findApp(auth0, key);
@@ -293,10 +302,13 @@ route.post("/:key/permissions", async (c) => {
   const value = str(b, "value", { required: true, pattern: PERMISSION_VALUE }) as string;
   const description = str(b, "description", { max: 140 }) ?? value;
   const auth0 = c.get("auth0");
-  const { rs } = await findApp(auth0, key);
+  const { rs, client } = await findApp(auth0, key);
   const scopes = rs.scopes ?? [];
   if (scopes.some((s) => s.value === value)) bad(`Permission ${value} already exists`);
-  await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes: [...scopes, { value, description }] });
+  const next = [...scopes, { value, description }];
+  await auth0.call("PATCH", `resource-servers/${rs.id}`, { scopes: next });
+  // While grants are demanded, the application's own sign-in must be able to ask for the new permission.
+  await syncOwnGrant(c.get("db"), auth0, { ...rs, scopes: next }, client?.client_id);
   await audit(c, "permission.create", "application", key, { value, description });
   return c.json({ value, description }, 201);
 });

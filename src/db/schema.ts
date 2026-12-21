@@ -108,8 +108,8 @@ export const accessRequests = sqliteTable(
   "access_requests",
   {
     id: text().primaryKey(),
-    kind: text({ enum: ["user", "group", "service"] }).notNull(),
-    /** Auth0 user id, group id, or the service account's client id. */
+    kind: text({ enum: ["user", "group", "service", "application", "delegated"] }).notNull(),
+    /** Auth0 user id, group id, or a client id: the service account's, or the application's own. */
     subjectId: text("subject_id").notNull(),
     subjectLabel: text("subject_label").notNull(),
     /** For a service account: the application it belongs to. */

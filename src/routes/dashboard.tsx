@@ -70,7 +70,7 @@ function Dashboard() {
       <div className="space-y-6">
         <Card
           title={`Machine tokens · ${monthName}`}
-          description="Tokens service accounts got for your applications. Auth0 counts these toward the monthly quota; signing in does not."
+          description="Tokens applications and service accounts got as themselves, no one signed in. Auth0 counts these toward the monthly quota; signing in does not."
         >
           <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
             <div>
@@ -157,7 +157,7 @@ function Dashboard() {
                       {c.app}
                     </Link>
                   ) : (
-                    <span className="text-slate-400">Not a service account</span>
+                    <span className="text-slate-400">Not made by the portal</span>
                   )}
                 </Td>
                 <Td className="tabular-nums">{n(c.count)}</Td>

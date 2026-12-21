@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Bot, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -17,6 +18,7 @@ import {
   useConfirm,
 } from "@/components/ui";
 import {
+  type ApiAccess as ApiAccessData,
   type Application,
   type ExternalAccess as External,
   type ServiceAccount,
@@ -94,18 +96,31 @@ export function ServiceAccounts({ app }: { app: Application }) {
   const before = editing && editing !== "new" ? editing.permissions : [];
   const blocked = form.permissions.filter((p) => !before.includes(p) && !grantable(p));
 
+  // Only the portal still gets new ones: an application calls as itself (Machine access below).
+  const retired = app.key !== PORTAL_APP;
+  if (retired && !data?.length) return null;
+
   return (
     <Card
       flush
       title={`Service accounts · ${data?.length ?? 0}`}
       description={
-        <>
-          For scripts, CI and other services that call <code className="font-mono">{app.audience}</code> without a
-          person: they get tokens with the client-credentials grant, and never sign in.
-        </>
+        retired ? (
+          <>
+            Service accounts are retired: {app.name} now calls as itself, with the permissions under API access. These
+            keep working until you delete them. Move each caller to the application's own client id and secret, then
+            delete its account.
+          </>
+        ) : (
+          <>
+            For scripts, CI and other services that call <code className="font-mono">{app.audience}</code> without a
+            person: they get tokens with the client-credentials grant, and never sign in.
+          </>
+        )
       }
       actions={
-        manage && (
+        manage &&
+        !retired && (
           <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => open("new")}>
             New service account
           </Button>
@@ -281,6 +296,125 @@ function CredentialsView({ creds }: { creds: ServiceAccountCredentials }) {
  * Service accounts of other applications that may call this one: each got its permissions here
  * through an approved access request. Shown only when there are any.
  */
+const CALLS_AS = {
+  service: "A service account",
+  application: "Itself",
+  delegated: "Its signed-in users",
+} as const;
+
+/**
+ * What this application may call: other applications' APIs, as itself (its own client id and
+ * secret) or for whoever is signed in to it. Asked for on the Requests page; the other
+ * application's owner decides.
+ */
+export function ApiAccess({ app }: { app: Application }) {
+  const can = useCan();
+  const { data: me } = useMe();
+  const path = `/applications/${app.key}/api-access`;
+  const { data } = useGet<ApiAccessData>(path);
+  const [own, setOwn] = useState<string[] | null>(null);
+  const save = useAction((api, permissions: string[]) => api(`${path}/own`, { method: "PUT", body: { permissions } }), {
+    success: "API access saved",
+  });
+  if (!data?.hasClient) return null;
+  const asks = me?.selfService.requests;
+  const manage = (can(P.applicationsWrite) && can(P.rolesAssign)) || Boolean(me?.ownedApps.includes(app.key));
+  const rows = [
+    { app: app.key, name: `${app.name} (its own API)`, kind: "application" as const, permissions: data.own, own: true },
+    ...data.access.map((a) => ({ ...a, own: false })),
+  ];
+  return (
+    <>
+      <Card
+        title="API access"
+        description={
+          <>
+            What {app.name} may call with its own client id and secret, no one signed in: its own API with the
+            permissions you choose, and other applications once their owner approved a request.
+            {data.enforced
+              ? " Acting for its signed-in users on another application needs an approved request too."
+              : " For its signed-in users it may call any application, limited to what each person may do there."}
+          </>
+        }
+        actions={
+          asks && (
+            <Link to="/requests" className="text-sm font-medium text-slate-700 underline">
+              Request access to another application
+            </Link>
+          )
+        }
+        flush
+      >
+        <Table head={["Application", "Calls as", "Permissions", ""]}>
+          {rows.map((a) => (
+            <tr key={`${a.app} ${a.kind}`}>
+              <Td>
+                <span className="block font-medium text-slate-900">{a.name}</span>
+                <span className="block font-mono text-xs text-slate-500">api://{a.app}</span>
+              </Td>
+              <Td className="text-slate-600">{CALLS_AS[a.kind]}</Td>
+              <Td>
+                {a.permissions.length ? (
+                  <span className="flex flex-wrap gap-1">
+                    {a.permissions.map((p) => (
+                      <Badge key={p}>{p}</Badge>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-slate-400">None</span>
+                )}
+              </Td>
+              <Td className="text-right">
+                {a.own && manage && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Pencil className="h-3.5 w-3.5" />}
+                    onClick={() => setOwn(data.own)}
+                  >
+                    Edit
+                  </Button>
+                )}
+              </Td>
+            </tr>
+          ))}
+        </Table>
+        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+          To call as itself: ask <span className="font-mono">{data.tokenUrl}</span> for a token with{" "}
+          <span className="font-mono">grant_type=client_credentials</span>, client id{" "}
+          <span className="font-mono">{data.clientId}</span>, the application's secret, and the{" "}
+          <span className="font-mono">api://</span> address above as <span className="font-mono">audience</span>. Keep
+          the token until it runs out: each one counts toward the monthly machine tokens.
+        </p>
+      </Card>
+
+      <FormDialog
+        open={own !== null}
+        onClose={() => setOwn(null)}
+        title={`What ${app.name} may do on its own API`}
+        description="As itself, with its client id and secret. Anyone holding the secret gets these permissions."
+        submitLabel="Save"
+        submitting={save.isPending}
+        onSubmit={() => own && save.mutate(own, { onSuccess: () => setOwn(null) })}
+      >
+        {own && (
+          <Field label="Permissions" hint="Listed in the scope (and permissions) claim of its access tokens.">
+            <CheckList
+              options={app.permissions.map((p) => ({
+                value: p.value,
+                label: <code className="font-mono text-xs">{p.value}</code>,
+                hint: p.value === "access" ? "The application's sign-in permission" : p.description,
+              }))}
+              value={own}
+              onChange={setOwn}
+            />
+          </Field>
+        )}
+      </FormDialog>
+    </>
+  );
+}
+
 export function ExternalAccess({ app }: { app: Application }) {
   const can = useCan();
   const { data: me } = useMe();
@@ -288,25 +422,29 @@ export function ExternalAccess({ app }: { app: Application }) {
   const path = `/applications/${app.key}/external-access`;
   const { data } = useGet<External[]>(path);
   const revoke = useAction(
-    (api, e: External) => api(`${path}/${encodeURIComponent(e.clientId)}`, { method: "DELETE" }),
-    { success: (_, e) => `${e.name} can no longer call ${app.name}` },
+    (api, e: External) =>
+      api(`${path}/${encodeURIComponent(e.clientId)}${e.kind === "delegated" ? "?kind=delegated" : ""}`, {
+        method: "DELETE",
+      }),
+    { success: (_, e) => `${e.name} can no longer call ${app.name}${e.kind === "delegated" ? " for its users" : ""}` },
   );
   const manage = (can(P.applicationsWrite) && can(P.rolesAssign)) || Boolean(me?.ownedApps.includes(app.key));
   if (!data?.length) return null;
   return (
     <Card
       title={`Access from other applications · ${data.length}`}
-      description="Service accounts of other applications that may call this one. Each was approved through an access request."
+      description="Other applications that may call this one: as themselves, through a service account, or for their signed-in users. Each was approved through an access request."
       flush
     >
-      <Table head={["Service account", "Application", "Permissions", ""]}>
+      <Table head={["Caller", "Application", "Calls as", "Permissions", ""]}>
         {data.map((e) => (
-          <tr key={e.clientId}>
+          <tr key={`${e.clientId} ${e.kind}`}>
             <Td>
               <span className="block font-medium text-slate-900">{e.name}</span>
               <span className="block font-mono text-xs text-slate-500">{e.clientId}</span>
             </Td>
             <Td className="font-mono text-xs text-slate-600">{e.app}</Td>
+            <Td className="text-slate-600">{CALLS_AS[e.kind]}</Td>
             <Td>
               <span className="flex flex-wrap gap-1">
                 {e.permissions.map((p) => (
@@ -324,7 +462,7 @@ export function ExternalAccess({ app }: { app: Application }) {
                   onClick={async () => {
                     if (
                       await confirm({
-                        title: `Remove ${e.name}'s access to ${app.name}?`,
+                        title: `Remove ${e.name}'s access to ${app.name}${e.kind === "delegated" ? " for its signed-in users" : ""}?`,
                         description:
                           "It can no longer get tokens for this application. Tokens it already has run out on their own.",
                         confirmLabel: "Remove access",
