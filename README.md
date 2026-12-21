@@ -11,8 +11,11 @@ permissions and clients, on Cloudflare Workers.
 - **Per-application sign-in gate.** A login action lets people into an app only if they hold its `access` permission.
 - **Access lifecycle**: invites by email, end dates on memberships and roles, offboarding, a nightly drift sync.
 - **Clients**: several per application (web, single-page, native, machine), each with chosen permissions, and approved access between applications.
+- **Access requests**: people, group owners and application owners ask for a role; the owner of the role's application decides.
+- **Self-service, switched on in Settings**: members register applications, create groups and request access; new accounts can need approval.
+- **Dashboard** of the tenant's machine-token quota and sign-ins.
 - **Audit log** of every change, and an **MCP endpoint** so AI assistants can make changes as you.
-- **Your branding**: name, logo, login page, and optional public About, Privacy and Terms pages, all set through the environment.
+- **Your branding**: name, logo, login page, and optional public About, Privacy and Terms pages, set on the Settings page (the environment gives the defaults).
 
 TanStack Start (single-page app) + Hono API on Cloudflare Workers, D1 via Drizzle, Biome. MIT licensed.
 
@@ -24,9 +27,13 @@ Sample data, not a real organization.
 
 ![My apps: the applications a person can open, with their groups and roles](docs/screenshots/my-apps.png)
 
-**Application**: its owner, roles, clients and sign-ins.
+**Application**: its owner, its roles, and its clients (what signs people in to it and what calls as it).
 
-![An application page with its owner, roles, clients and recent sign-ins](docs/screenshots/application.png)
+![An application page with its owner, roles and three clients: a web application, a native app and a machine client](docs/screenshots/application.png)
+
+**Access between applications**: what an application's clients may call, and who may call it.
+
+![An application's clients, their access to other applications, and the access other applications have to it](docs/screenshots/application-access.png)
 
 **Role**: the permissions it bundles, and who holds it.
 
@@ -77,18 +84,18 @@ The rest of this README covers the other way to run it: from a checkout, configu
 
 ## Model
 
-| Concept        | Lives in                                         | Notes                                                                             |
-| -------------- | ------------------------------------------------ | --------------------------------------------------------------------------------- |
-| Application    | Auth0 API `api://{key}` (+ optional OIDC client) | Has permissions. Every app has `access`, which allows signing in.                 |
-| App owner      | D1                                               | One person per application, who manages it, its roles and who gets them.          |
-| Permission     | Scope on the application's Auth0 API             | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
-| Role           | Auth0 role (+ its application in D1)             | A named set of permissions: an application's own role, or a combination role.     |
-| Group          | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
-| User           | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
-| Client         | Auth0 application (+ client grants)              | Signs people in to an application, or calls as it. An application has several.    |
-| Access request | D1                                               | Someone asking for an application's role, for its owner to approve or deny.       |
-| Settings       | D1                                               | Self-service switches, approval of new accounts, token lifetime, branding.        |
-| Usage counts   | D1                                               | Daily counts from Auth0's logs, for the Dashboard.                                |
+| Concept        | Lives in                                | Notes                                                                             |
+| -------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
+| Application    | Auth0 API `api://{key}` (+ its clients) | Has permissions. Every app has `access`, which allows signing in.                 |
+| App owner      | D1                                      | One person per application, who manages it, its roles and who gets them.          |
+| Permission     | Scope on the application's Auth0 API    | `{resource}:{action}`, e.g. `dashboards:edit`. In access tokens as `permissions`. |
+| Role           | Auth0 role (+ its application in D1)    | A named set of permissions: an application's own role, or a combination role.     |
+| Group          | D1                                      | Members (some are owners) + roles. Members get the roles.                         |
+| User           | Auth0 user                              | Gets roles directly and through groups. Appears after first sign-in.              |
+| Client         | Auth0 application (+ client grants)     | Signs people in to an application, or calls as it. An application has several.    |
+| Access request | D1                                      | Someone asking for an application's role, for its owner to approve or deny.       |
+| Settings       | D1                                      | Self-service switches, approval of new accounts, token lifetime, branding.        |
+| Usage counts   | D1                                      | Daily counts from Auth0's logs, for the Dashboard.                                |
 
 After each change the portal **reconciles** affected users in Auth0:
 roles = direct ∪ group roles, `app_metadata.groups` = group names, `app_metadata.apps` = apps whose `access` they hold.
@@ -339,7 +346,11 @@ src/api/                 Hono API: auth (JWT), Auth0 Management client, reconcil
 src/api/policy.ts        The rules, free of I/O and unit tested: who may do what, what counts, what is valid
 src/api/grants.ts        Application owners, and nobody passing on portal permissions they lack
 src/api/portal-settings.ts  The Settings page's values; activation.ts and usage.ts act on them
+src/api/clients.ts       An application's clients: sign-in and machine clients, their secrets and permissions
+src/api/api-access.ts    One application calling another: client grants, and the setting that demands them
+src/api/usage.ts         Token lifetime, and the daily counts behind the Dashboard
 src/api/routes/requests.ts  Access requests
+src/mcp/                 The MCP endpoint (remote.ts) and its tools (tools.ts)
 src/db/schema.ts         Drizzle schema -> drizzle/ migrations
 src/routes/              Pages (TanStack Router file routes)
 src/shared/branding.ts   Name, logo and organization (Settings page; the environment gives the defaults)
@@ -476,12 +487,22 @@ log under your name.
   metadata documents; `@cloudflare/workers-oauth-provider`, state in the `OAUTH_KV` namespace). It
   shows a consent page naming the client and where access goes, then sends you to Auth0 with the
   "<APP_NAME> MCP" client. MCP tokens never outlive the Auth0 token they carry (15 minutes) and refresh for 30 days.
-- Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
-  `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
-  `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `give_role`, `take_role`,
-  `list_roles`, `list_applications`, `set_application_owner`, `audit_log`, `run_sync`, and `api_request` for any other route
-  (settings, access requests, activation and the dashboard have no tool of their own: `/api/settings`,
-  `/api/requests`, `/api/users/:id/activation`, `/api/dashboard`). Users can be named by email, groups and roles by name.
+- Tools, by what they are for. Users can be named by email; groups, roles and clients by name.
+  - People: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`, `offboard_user`,
+    `sync_user`.
+  - Groups: `list_groups`, `get_group`, `create_group`, `add_group_member`, `update_group_member`,
+    `remove_group_member`, `cancel_invite`, `set_group_roles`.
+  - Roles: `list_roles`, `give_role`, `take_role`.
+  - Applications and clients: `list_applications`, `set_application_owner`, `list_clients`, `add_client`,
+    `set_client_permissions`, `delete_client`, `application_access`, `remove_application_access`.
+  - Access requests: `list_requestable_roles`, `list_requests`, `request_access` (for yourself, a group you own,
+    or a client of your application, as itself or for its signed-in users), `decide_request`, `cancel_request`.
+  - The rest: `audit_log`, `run_sync`, and `api_request` for any route without a tool of its own (`/api/settings`,
+    `/api/dashboard`, `/api/users/:id/activation`, editing a client). A client's secret has no tool on purpose:
+    read it in the portal, not into a conversation.
+- For example: "ask for the Billing Reader role on billing for shop's shop-worker client, because of the nightly
+  export" is one `request_access` call; billing's owner then sees it with `list_requests` and answers with
+  `decide_request`.
 - Code: `src/mcp/remote.ts` (OAuth, consent page, endpoint), `src/mcp/tools.ts` (tools).
   Locally it works at `http://localhost:3000/mcp` under `npm run dev`.
 
@@ -579,8 +600,16 @@ privately as described in [SECURITY.md](SECURITY.md).
 
 ## Tests
 
-`npm test` runs the unit tests (Vitest, plain Node, `vitest.config.ts`). `npm run check` runs Biome,
+`npm test` runs the tests (Vitest, plain Node, `vitest.config.ts`). `npm run check` runs Biome,
 TypeScript and the tests; CI runs the same on every push (`.github/workflows/ci.yml`).
+
+- The rules are unit tested where they live: `src/api/policy.test.ts`, `src/api/reconcile.test.ts`,
+  `src/setup/plan.test.ts`.
+- `src/api/clients.flow.test.ts` runs the API end to end: real routes, authorization, token check and database
+  (the migrations, in SQLite through `node:sqlite`, so Node 22.16 or later), against an in-memory stand-in for
+  Auth0's Management API. It shows the portal asks Auth0 for the right things; it cannot show what Auth0 does
+  with them.
+- `src/mcp/tools.test.ts` checks which API calls each MCP tool makes.
 
 ## Scripts
 
