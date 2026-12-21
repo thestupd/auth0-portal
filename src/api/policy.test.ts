@@ -6,6 +6,7 @@ import {
   diffRoles,
   grantedScopes,
   isActive,
+  issuedToPortal,
   laterExpiry,
   linkProblem,
   ownerChangeProblem,
@@ -491,5 +492,25 @@ describe("machine tokens", () => {
     expect(projectMonth(28, new Date("2027-02-15T00:00:00Z"))).toBe(56);
     // The first hour of a month does not divide by zero.
     expect(Number.isFinite(projectMonth(5, new Date("2026-12-01T00:00:00Z")))).toBe(true);
+  });
+});
+
+describe("issuedToPortal", () => {
+  const portal = ["spa-client", "mcp-client"];
+
+  it("accepts a token issued to the portal's own app or its MCP client", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "spa-client" }, portal)).toBe(true);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "mcp-client" }, portal)).toBe(true);
+  });
+
+  it("refuses a token another application's sign-in client got for the portal's audience", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "someones-app" }, portal)).toBe(false);
+  });
+
+  it("refuses a token that names no client, and everything when the portal's clients are unknown", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1" }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "" }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: ["spa-client"] }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "spa-client" }, [])).toBe(false);
   });
 });

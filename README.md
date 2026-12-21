@@ -36,6 +36,18 @@ Sample data, not a real organization.
 
 ![A group with its members, owners, an invite and the roles members get](docs/screenshots/group.png)
 
+**Requests**: people ask an application for a role; its owner approves or denies.
+
+![Access requests waiting for a decision, and the requester's own requests](docs/screenshots/requests.png)
+
+**Dashboard**: machine tokens against the monthly quota, who used them, and sign-ins per day.
+
+![The dashboard with the month's machine tokens, daily charts and the top clients](docs/screenshots/dashboard.png)
+
+**Settings**: who may sign in, what members may do themselves, and the site's name and branding.
+
+![The settings page with approval for new accounts and the site's branding](docs/screenshots/settings.png)
+
 ## Deploy in one click
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/thestupd/auth0-portal)
@@ -74,11 +86,16 @@ The rest of this README covers the other way to run it: from a checkout, configu
 | Group           | D1                                               | Members (some are owners) + roles. Members get the roles.                         |
 | User            | Auth0 user                                       | Gets roles directly and through groups. Appears after first sign-in.              |
 | Service account | Auth0 machine client + client grant              | Calls one application's API with the client-credentials grant. See below.         |
+| Access request  | D1                                               | Someone asking for an application's role, for its owner to approve or deny.       |
+| Settings        | D1                                               | Self-service switches, approval of new accounts, token lifetime, branding.        |
+| Usage counts    | D1                                               | Daily counts from Auth0's logs, for the Dashboard.                                |
 
 After each change the portal **reconciles** affected users in Auth0:
 roles = direct ∪ group roles, `app_metadata.groups` = group names, `app_metadata.apps` = apps whose `access` they hold.
 The `rbac-claims` login action (`auth0/actions/rbac-claims.js`) then:
 
+- refuses an account that still waits for approval or was deactivated, when the settings require approval
+  (**Activation** below)
 - blocks sign-in to a client with `client_metadata.app_identifier` unless that app is in `apps`
 - adds `<CLAIM_NAMESPACE>groups` (and `<CLAIM_NAMESPACE>roles` in the ID token) claims, and an `email` claim to
   access tokens when the email is verified (an unverified address is never in a token).
@@ -186,6 +203,36 @@ The portal API trusts the permissions in its access tokens, which last 15 minute
 `src/setup/auth0-setup.ts`); the app renews them with refresh tokens. A removed role or a block therefore takes
 effect within 15 minutes, and offboarding (which also revokes refresh tokens) at the latest then.
 
+## Security notes
+
+What the design relies on, and what it leaves to you.
+
+- **The portal's API accepts a person's token only from its own clients.** Auth0 gives any client of the
+  tenant a token for any of its APIs when a person signs in to that client and it asks for that audience.
+  The portal therefore checks the token's `azp` claim: only its own app and its MCP client count
+  (`src/api/policy.ts`, `issuedToPortal`). Without that, any application's sign-in client could get a portal
+  token of whoever signed in to it.
+- **Your applications' APIs should do the same.** A token for `api://<your app>` can be requested by another
+  application's sign-in client for a person who signs in to it. An API that only checks the audience and the
+  permissions accepts it. Check `azp` against the clients you expect (your app's sign-in client, its service
+  accounts), above all once members can register applications themselves.
+- **An application's owner is trusted with that application**, not with others: they choose its sign-in
+  URLs, read its client secret, and give its roles to anyone. Their launch URL appears under _My apps_ for
+  everyone they give access. Turn on _Members can register applications_ only where every member may be
+  trusted that far.
+- **Group names are not secrets or proof.** They reach applications in the `groups` claim, and with
+  _Members can create groups_ any member can make one. Applications should decide by roles and permissions.
+- **Token lifetime is a trade.** Longer application tokens save machine tokens, and a removed permission, a
+  block or an offboarding takes that long to reach tokens already issued. The portal's own tokens last 15
+  minutes whatever the setting.
+- **Approval of new accounts fails open.** If the login action cannot read the rules from Auth0 and has no
+  cached copy, sign-in goes on, so an Auth0 fault cannot lock everyone out. Auto-activated domains trust the
+  connection's `email_verified`: list a domain only when every connection that can assert it verifies emails.
+- **Nobody passes on portal permissions they do not hold** (`src/api/grants.ts`), and only application roles
+  can be requested, so neither roles, groups nor requests are a way to become administrator.
+
+Report a vulnerability as [SECURITY.md](SECURITY.md) says.
+
 ## Service accounts
 
 For scripts, CI and services that call an application's API without a person. Each application page has a
@@ -206,6 +253,10 @@ once), rotate the secret, or delete it.
 - The Management client needs `create|read|update|delete:clients`, `update:client_keys` and
   `create|read|update|delete:client_grants`.
 - Auth0 plans limit machine-to-machine tokens per month: cache tokens until they expire rather than asking per call.
+  See **Machine tokens and the Dashboard** above for the token lifetime and for who is using them.
+- An application's owner can make up to 10 service accounts for it; `applications:write` can make more.
+- A service account can also be given access to another application through an approved access request
+  (**Access requests** above). That application's page lists it under _Access from other applications_.
 
 ## Access lifecycle
 
@@ -217,7 +268,11 @@ once), rotate the secret, or delete it.
   immediately (every reconcile ignores them) and the hourly job deletes them and syncs Auth0.
 - **Offboarding.** `POST /api/users/:id/offboard` removes every membership, direct role, application ownership and invite,
   syncs Auth0, blocks the account and revokes its sessions and refresh tokens. Access tokens it already holds
-  stop working when they expire, within 15 minutes. It refuses to offboard yourself or the last administrator.
+  stop working when they expire: within 15 minutes for the portal, and for an application within the
+  _Application token lifetime_ of the settings (7 days unless changed). It refuses to offboard yourself or the
+  last administrator.
+- **Deactivating.** With approval of new accounts on, deactivating an account refuses its next sign-in and
+  revokes its sessions and refresh tokens; its groups and roles stay for when it is activated again.
 - **Drift sync.** Nightly (`40 2 * * *` UTC) and from the Audit page, the portal plans every user it or
   Auth0 associates with access and fixes differences (roles edited in the Auth0 dashboard, half-failed
   syncs). A safety check (`src/api/policy.ts`) refuses to apply when the portal database is empty, and
@@ -240,9 +295,13 @@ last resort.
 cloudflare.config.ts     Worker config (bindings, vars, secrets); values come from .env / env vars
 src/server.ts            /api/* -> Hono, rest -> TanStack Start
 src/api/                 Hono API: auth (JWT), Auth0 Management client, reconcile, routes
+src/api/policy.ts        The rules, free of I/O and unit tested: who may do what, what counts, what is valid
+src/api/grants.ts        Application owners, and nobody passing on portal permissions they lack
+src/api/portal-settings.ts  The Settings page's values; activation.ts and usage.ts act on them
+src/api/routes/requests.ts  Access requests
 src/db/schema.ts         Drizzle schema -> drizzle/ migrations
 src/routes/              Pages (TanStack Router file routes)
-src/shared/branding.ts   Name, logo and organization settings (from the environment, at build time)
+src/shared/branding.ts   Name, logo and organization (Settings page; the environment gives the defaults)
 src/legal/pages.ts       Public About, Privacy and Terms pages
 src/setup/               First-run setup page, self-applied migrations, Auth0 setup shared with bootstrap
 auth0/actions/           Login action, deployed by bootstrap
@@ -379,8 +438,9 @@ log under your name.
 - Tools: `whoami`, `find_users`, `get_user`, `grant_roles`, `revoke_roles`, `set_blocked`,
   `offboard_user`, `sync_user`, `list_groups`, `get_group`, `create_group`, `add_group_member`,
   `update_group_member`, `remove_group_member`, `cancel_invite`, `set_group_roles`, `give_role`, `take_role`,
-  `list_roles`, `list_applications`, `set_application_owner`, `audit_log`, `run_sync`, and `api_request` for any other route. Users can be
-  named by email, groups and roles by name.
+  `list_roles`, `list_applications`, `set_application_owner`, `audit_log`, `run_sync`, and `api_request` for any other route
+  (settings, access requests, activation and the dashboard have no tool of their own: `/api/settings`,
+  `/api/requests`, `/api/users/:id/activation`, `/api/dashboard`). Users can be named by email, groups and roles by name.
 - Code: `src/mcp/remote.ts` (OAuth, consent page, endpoint), `src/mcp/tools.ts` (tools).
   Locally it works at `http://localhost:3000/mcp` under `npm run dev`.
 

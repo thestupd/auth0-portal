@@ -163,6 +163,20 @@ export function tokenPermissions(payload: Record<string, unknown>): string[] {
   return [...out];
 }
 
+/**
+ * Whether a person's token was issued to one of the portal's own clients (its `azp` claim).
+ *
+ * Auth0 gives any client of the tenant a token for any of its APIs when a person signs in to that
+ * client and it asks for the API's audience. Without this check, the sign-in client of any
+ * application (which its owner controls, and with self-service any member can register) could ask
+ * for the portal's audience and receive a portal token carrying the permissions of whoever signed
+ * in to it: an administrator's, for one. Machine tokens are not covered here: those need a client
+ * grant on the portal's API, which only the portal's service-account routes make.
+ */
+export function issuedToPortal(payload: Record<string, unknown>, portalClientIds: readonly string[]): boolean {
+  return typeof payload.azp === "string" && payload.azp !== "" && portalClientIds.includes(payload.azp);
+}
+
 /** The service account's client id, when the token was issued to one (client-credentials grant). */
 export function serviceClientId(payload: Record<string, unknown>): string | null {
   if (payload.gty !== "client-credentials") return null;
