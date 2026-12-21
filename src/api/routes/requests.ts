@@ -31,13 +31,14 @@ import {
   grantedScopes,
   grantSubject,
   isActive,
+  isPublicClient,
   PENDING_REQUEST_LIMIT,
   parseExpiry,
   type RequestKind,
 } from "../policy";
 import { portalSettings } from "../portal-settings";
 import { groupMemberIds, reconcileUser, reconcileUsers } from "../reconcile";
-import { findAccount } from "../service-accounts";
+import { findAccount, PUBLIC_CANNOT } from "../service-accounts";
 import { bad, jsonBody, str } from "../validate";
 import { listApplications } from "./applications";
 
@@ -189,6 +190,7 @@ route.post("/", async (c) => {
       const from = (await listApplications(auth0)).find((a) => a.key === app);
       if (!from) throw new HTTPException(404, { message: `Application ${app} not found` });
       if (!from.client) clientOr400(undefined, app);
+      if (kind === "application" && from.client && isPublicClient(from.client.type)) bad(PUBLIC_CANNOT);
       subject = { id: from.client?.clientId as string, label: from.name, app };
     }
   }
@@ -299,6 +301,8 @@ route.post("/:id/approve", async (c) => {
         const from = (await listApplications(auth0)).find((a) => a.key === r.subjectApp);
         if (from?.client?.clientId !== r.subjectId)
           bad(`${r.subjectApp} no longer has the sign-in client this was asked for. Deny this request.`);
+        if (r.kind === "application" && isPublicClient(from.client.type))
+          bad(`${r.subjectApp}'s client is now public and cannot call as itself. Deny this request.`);
       }
       const subject = grantSubject(r.kind);
       const grant = await grantOf(auth0, audience, r.subjectId, subject);

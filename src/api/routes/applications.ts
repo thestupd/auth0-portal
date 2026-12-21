@@ -12,12 +12,19 @@ import {
   PORTAL_PERMISSIONS,
   SLUG,
 } from "../../shared/permissions";
-import { syncOwnGrant } from "../api-access";
+import { subjectOf, syncOwnGrant } from "../api-access";
 import { audit } from "../audit";
-import type { Auth0, Client, ResourceServer, Scope } from "../auth0";
+import type { Auth0, Client, ClientGrant, ResourceServer, Scope } from "../auth0";
 import { type AppEnv, can, requirePermission } from "../context";
 import { assertManagesApp, assertViewsApp, managesApp, ownable, ownedAppKeys, roleAppKey } from "../grants";
-import { RESERVED_APP_KEYS } from "../policy";
+import {
+  CLIENT_TYPES,
+  type ClientType,
+  clientTypeOf,
+  clientTypeSettings,
+  isPublicClient,
+  RESERVED_APP_KEYS,
+} from "../policy";
 import { assertSelfService, portalSettings } from "../portal-settings";
 import { reconcileUsers, rolesGranting, usersOfRoles } from "../reconcile";
 import { assignRole, createRole, deleteRole, roleDetail, unassignRole, updateRole } from "../role-ops";
@@ -35,6 +42,8 @@ export type Application = {
   builtIn: boolean;
   client: {
     clientId: string;
+    /** web keeps a secret; spa and native are public and cannot call anything as themselves. */
+    type: ClientType;
     description: string;
     launchUrl: string;
     callbacks: string[];
@@ -53,6 +62,7 @@ const toApp = (rs: ResourceServer, client?: Client): Application => {
     client: client
       ? {
           clientId: client.client_id,
+          type: clientTypeOf(client),
           description: client.description ?? "",
           launchUrl: client.client_metadata?.launch_url ?? "",
           callbacks: client.callbacks ?? [],
@@ -84,7 +94,31 @@ async function findApp(auth0: Auth0, key: string) {
   return { rs, client };
 }
 
-type ClientFields = { description?: string; launchUrl?: string; callbacks?: string[]; logoutUrls?: string[] };
+type ClientFields = {
+  description?: string;
+  launchUrl?: string;
+  callbacks?: string[];
+  logoutUrls?: string[];
+  type?: ClientType;
+};
+
+/** The client type asked for, when one was. */
+function clientTypeIn(b: Record<string, unknown>): ClientType | undefined {
+  if (b.clientType === undefined) return undefined;
+  if (!CLIENT_TYPES.includes(b.clientType as ClientType)) bad(`clientType must be one of ${CLIENT_TYPES.join(", ")}`);
+  return b.clientType as ClientType;
+}
+
+// A browser or device holds the refresh token of a public client: each is used once and replaced.
+const PUBLIC_REFRESH_TOKEN = {
+  rotation_type: "rotating",
+  expiration_type: "expiring",
+  token_lifetime: 2592000,
+  idle_token_lifetime: 1296000,
+  infinite_token_lifetime: false,
+  infinite_idle_token_lifetime: false,
+  leeway: 0,
+};
 
 const clientBody = (key: string, name: string, f: ClientFields) => ({
   name,
@@ -95,13 +129,14 @@ const clientBody = (key: string, name: string, f: ClientFields) => ({
 });
 
 async function createClient(env: Env, auth0: Auth0, key: string, name: string, f: ClientFields) {
+  const type = f.type ?? "web";
   const client = await auth0.call<Client>("POST", "clients", {
     ...clientBody(key, name, f),
-    app_type: "regular_web",
+    ...clientTypeSettings(type, f.callbacks ?? []),
     grant_types: ["authorization_code", "refresh_token"],
     oidc_conformant: true,
     jwt_configuration: { alg: "RS256", lifetime_in_seconds: 36000 },
-    token_endpoint_auth_method: "client_secret_post",
+    ...(isPublicClient(type) ? { refresh_token: PUBLIC_REFRESH_TOKEN } : {}),
   });
   // Enable the default sign-in connections for the new client.
   const wanted = env.AUTH0_DEFAULT_CONNECTIONS || "google-oauth2";
@@ -164,6 +199,7 @@ route.post("/", async (c) => {
     launchUrl: urlList({ u: b.launchUrl ? [b.launchUrl] : [] }, "u")?.[0],
     callbacks: urlList(b, "callbacks"),
     logoutUrls: urlList(b, "logoutUrls"),
+    type: clientTypeIn(b),
   };
   const auth0 = c.get("auth0");
   if ((await auth0.resourceServers()).some((s) => s.identifier === audienceOf(key)))
@@ -220,9 +256,33 @@ route.patch("/:key", async (c) => {
         : urlList({ u: b.launchUrl ? [b.launchUrl] : [] }, "u")?.[0],
     callbacks: urlList(b, "callbacks") ?? client?.callbacks,
     logoutUrls: urlList(b, "logoutUrls") ?? client?.allowed_logout_urls,
+    type: clientTypeIn(b),
   };
   if (client) {
-    await auth0.call("PATCH", `clients/${client.client_id}`, clientBody(key, name, fields));
+    const was = clientTypeOf(client);
+    const type = fields.type ?? was;
+    let typed = {};
+    if (type !== was) {
+      if (isPublicClient(type)) {
+        // Without a secret it can no longer call as itself: take that away first, here and at Auth0.
+        const asItself = (
+          await auth0.all<ClientGrant>(
+            `client-grants?client_id=${encodeURIComponent(client.client_id)}`,
+            "client_grants",
+          )
+        ).filter((g) => subjectOf(g) === "client");
+        if (asItself.length)
+          bad(
+            `${name} may call ${asItself.map((g) => g.audience).join(", ")} as itself, which a client without a secret cannot do. Remove that under API access (and on the other applications' pages) first.`,
+          );
+        typed = {
+          ...clientTypeSettings(type, fields.callbacks ?? []),
+          grant_types: ["authorization_code", "refresh_token"],
+          refresh_token: PUBLIC_REFRESH_TOKEN,
+        };
+      } else typed = clientTypeSettings(type, fields.callbacks ?? []);
+    } else if (type === "spa") typed = { web_origins: clientTypeSettings(type, fields.callbacks ?? []).web_origins };
+    await auth0.call("PATCH", `clients/${client.client_id}`, { ...clientBody(key, name, fields), ...typed });
   } else if (b.createClient === true) {
     const made = await createClient(c.env, auth0, key, name, fields);
     await syncOwnGrant(c.get("db"), auth0, rs, made.client_id);
@@ -287,6 +347,7 @@ route.get("/:key/secret", async (c) => {
   await assertManagesApp(c, key);
   const { client } = await findApp(c.get("auth0"), key);
   if (!client) return bad("This application has no sign-in client");
+  if (isPublicClient(clientTypeOf(client))) return bad("This application's client is public: it has no secret to use");
   const full = await c
     .get("auth0")
     .call<{ client_secret: string }>("GET", `clients/${client.client_id}?fields=client_secret&include_fields=true`);

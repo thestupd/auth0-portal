@@ -244,8 +244,21 @@ no sign-in.
 
 ## Application to application
 
-An application has one identity: its sign-in client. With that client id and secret it signs people in, and
-it calls APIs without a person. Its page has an **API access** card:
+An application has one identity: its sign-in client. The client's **type** is chosen when it is made and can
+be changed on the application's page:
+
+- _Web application_: a server keeps a client secret. Everything below applies.
+- _Single-page app_ or _Native app_: public, no secret (authorization code with PKCE, refresh tokens used once
+  and replaced). It signs people in and can act for them; it cannot call anything as itself, because that
+  needs a secret, so its card offers only _for its signed-in users_. A single-page app's allowed origins are
+  taken from its callback URLs. Callback URLs must be `https`, or `http` on this machine, for every type.
+  A part of such an application that runs on a server and calls without a person is registered as a second
+  application, of the web type.
+- Changing a web application to a public type is refused while it may still call something as itself: remove
+  that first.
+
+With its client id and secret a web application signs people in, and it calls APIs without a person. Every
+application's page has an **API access** card:
 
 - **Its own API, as itself.** The owner picks which of the application's permissions it holds without anyone
   signed in, for its own jobs, scripts and CI.

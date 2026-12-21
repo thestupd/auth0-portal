@@ -16,12 +16,21 @@ import {
   Page,
   PageSkeleton,
   SaveBar,
+  Select,
   Table,
   Td,
   Textarea,
   useConfirm,
 } from "@/components/ui";
-import { type Application, type AppOwner, type AppRole, useAction, useGet } from "@/lib/api";
+import {
+  type Application,
+  type AppOwner,
+  type AppRole,
+  CLIENT_TYPE_LABEL,
+  type ClientType,
+  useAction,
+  useGet,
+} from "@/lib/api";
 import { Guard, managesApp, useCan, useMe, viewsApp } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
@@ -39,7 +48,14 @@ function Guarded() {
   );
 }
 
-type Form = { name: string; description: string; launchUrl: string; callbacks: string; logoutUrls: string };
+type Form = {
+  name: string;
+  description: string;
+  launchUrl: string;
+  callbacks: string;
+  logoutUrls: string;
+  clientType: ClientType;
+};
 const lines = (s: string) =>
   s
     .split("\n")
@@ -51,6 +67,7 @@ const toForm = (a: Application): Form => ({
   launchUrl: a.client?.launchUrl ?? "",
   callbacks: (a.client?.callbacks ?? []).join("\n"),
   logoutUrls: (a.client?.logoutUrls ?? []).join("\n"),
+  clientType: a.client?.type ?? "web",
 });
 
 function AppPage() {
@@ -97,6 +114,7 @@ function AppPage() {
     launchUrl: form.launchUrl,
     callbacks: lines(form.callbacks),
     logoutUrls: lines(form.logoutUrls),
+    clientType: form.clientType,
     createClient,
   });
 
@@ -236,7 +254,29 @@ function AppPage() {
               <dd>
                 <CopyValue value={app.client.clientId} />
               </dd>
-              {editable && (
+              <dt className="text-slate-500">Type</dt>
+              <dd>
+                <Select
+                  className="max-w-md"
+                  value={form.clientType}
+                  disabled={!editable}
+                  onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
+                >
+                  {(Object.keys(CLIENT_TYPE_LABEL) as ClientType[]).map((t) => (
+                    <option key={t} value={t}>
+                      {CLIENT_TYPE_LABEL[t]}
+                    </option>
+                  ))}
+                </Select>
+                {form.clientType !== "web" && (
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    Signs in with PKCE and no secret. It can act for its signed-in users, and cannot call anything as
+                    itself.
+                    {form.clientType === "spa" && " The origins of the callback URLs are allowed to ask for tokens."}
+                  </p>
+                )}
+              </dd>
+              {editable && app.client.type === "web" && (
                 <>
                   <dt className="text-slate-500">Client secret</dt>
                   <dd>
@@ -284,9 +324,22 @@ function AppPage() {
                 This application has no sign-in client. Add one if people sign in to it through Auth0.
               </p>
               {editable && (
-                <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate(body(true))}>
-                  Create sign-in client
-                </Button>
+                <span className="flex flex-wrap items-center gap-2">
+                  <Select
+                    aria-label="Client type"
+                    value={form.clientType}
+                    onChange={(e) => setForm({ ...form, clientType: e.target.value as ClientType })}
+                  >
+                    {(Object.keys(CLIENT_TYPE_LABEL) as ClientType[]).map((t) => (
+                      <option key={t} value={t}>
+                        {CLIENT_TYPE_LABEL[t]}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate(body(true))}>
+                    Create sign-in client
+                  </Button>
+                </span>
               )}
             </div>
           </Card>

@@ -580,3 +580,42 @@ export function urlProblem(value: string): string | null {
   if (url.protocol === "http:" && local) return null;
   return "must use https";
 }
+
+/**
+ * How an application's sign-in client proves itself to Auth0:
+ *
+ *   web     a server keeps a secret (regular web application)
+ *   spa     runs in the browser, no secret (PKCE)
+ *   native  a mobile or desktop app, no secret (PKCE)
+ *
+ * A client without a secret is public: it signs people in and acts for them, and cannot call
+ * anything as itself, because the client-credentials grant needs a secret.
+ */
+export type ClientType = "web" | "spa" | "native";
+export const CLIENT_TYPES: readonly ClientType[] = ["web", "spa", "native"];
+export const isPublicClient = (type: ClientType) => type !== "web";
+
+/** The type of a client as Auth0 holds it. One whose type Auth0 leaves out counts as keeping a secret. */
+export function clientTypeOf(c: { app_type?: string; token_endpoint_auth_method?: string }): ClientType {
+  if (c.app_type === "native") return "native";
+  if (c.app_type === "spa" || c.token_endpoint_auth_method === "none") return "spa";
+  return "web";
+}
+
+/**
+ * What Auth0 is told for a client of this type. A browser app also names the origins it runs on,
+ * taken from its callback URLs, or Auth0 refuses its token requests from the page.
+ */
+export function clientTypeSettings(type: ClientType, callbacks: readonly string[]) {
+  if (type === "web") return { app_type: "regular_web", token_endpoint_auth_method: "client_secret_post" };
+  if (type === "native") return { app_type: "native", token_endpoint_auth_method: "none" };
+  const origins = new Set<string>();
+  for (const u of callbacks) {
+    try {
+      origins.add(new URL(u).origin);
+    } catch {
+      // Not a URL: validated before it gets here, and no origin to add either way.
+    }
+  }
+  return { app_type: "spa", token_endpoint_auth_method: "none", web_origins: [...origins].sort() };
+}

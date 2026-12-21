@@ -107,7 +107,7 @@ export function ServiceAccounts({ app }: { app: Application }) {
       description={
         retired ? (
           <>
-            Service accounts are retired: {app.name} now calls as itself, with the permissions under API access. These
+            Service accounts are retired: an application calls as itself, with the permissions under API access. These
             keep working until you delete them. Move each caller to the application's own client id and secret, then
             delete its account.
           </>
@@ -319,22 +319,45 @@ export function ApiAccess({ app }: { app: Application }) {
   if (!data?.hasClient) return null;
   const asks = me?.selfService.requests;
   const manage = (can(P.applicationsWrite) && can(P.rolesAssign)) || Boolean(me?.ownedApps.includes(app.key));
+  // A public client has no secret, so nothing it could call as itself: only what it does for its users.
   const rows = [
-    { app: app.key, name: `${app.name} (its own API)`, kind: "application" as const, permissions: data.own, own: true },
-    ...data.access.map((a) => ({ ...a, own: false })),
+    ...(data.public
+      ? []
+      : [
+          {
+            app: app.key,
+            name: `${app.name} (its own API)`,
+            kind: "application" as const,
+            permissions: data.own,
+            own: true,
+          },
+        ]),
+    ...data.access.filter((a) => !data.public || a.kind === "delegated").map((a) => ({ ...a, own: false })),
   ];
   return (
     <>
       <Card
         title="API access"
         description={
-          <>
-            What {app.name} may call with its own client id and secret, no one signed in: its own API with the
-            permissions you choose, and other applications once their owner approved a request.
-            {data.enforced
-              ? " Acting for its signed-in users on another application needs an approved request too."
-              : " For its signed-in users it may call any application, limited to what each person may do there."}
-          </>
+          data.public ? (
+            <>
+              {app.name}'s client is public (no secret), so it cannot call anything as itself: only for whoever is
+              signed in to it.
+              {data.enforced
+                ? " On another application that needs an approved request."
+                : " On another application that needs no approval, and is limited to what each person may do there."}{" "}
+              A part of it that runs on a server and calls without a person needs its own application, registered as a
+              web application.
+            </>
+          ) : (
+            <>
+              What {app.name} may call with its own client id and secret, no one signed in: its own API with the
+              permissions you choose, and other applications once their owner approved a request.
+              {data.enforced
+                ? " Acting for its signed-in users on another application needs an approved request too."
+                : " For its signed-in users it may call any application, limited to what each person may do there."}
+            </>
+          )
         }
         actions={
           asks && (
@@ -345,7 +368,16 @@ export function ApiAccess({ app }: { app: Application }) {
         }
         flush
       >
-        <Table head={["Application", "Calls as", "Permissions", ""]}>
+        <Table
+          head={["Application", "Calls as", "Permissions", ""]}
+          empty={
+            <p className="px-5 py-8 text-center text-sm text-slate-500">
+              {data.enforced
+                ? `${app.name} has not been approved to act for its users on another application.`
+                : "Nothing to list: no approval is needed."}
+            </p>
+          }
+        >
           {rows.map((a) => (
             <tr key={`${a.app} ${a.kind}`}>
               <Td>
@@ -379,13 +411,15 @@ export function ApiAccess({ app }: { app: Application }) {
             </tr>
           ))}
         </Table>
-        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-          To call as itself: ask <span className="font-mono">{data.tokenUrl}</span> for a token with{" "}
-          <span className="font-mono">grant_type=client_credentials</span>, client id{" "}
-          <span className="font-mono">{data.clientId}</span>, the application's secret, and the{" "}
-          <span className="font-mono">api://</span> address above as <span className="font-mono">audience</span>. Keep
-          the token until it runs out: each one counts toward the monthly machine tokens.
-        </p>
+        {!data.public && (
+          <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+            To call as itself: ask <span className="font-mono">{data.tokenUrl}</span> for a token with{" "}
+            <span className="font-mono">grant_type=client_credentials</span>, client id{" "}
+            <span className="font-mono">{data.clientId}</span>, the application's secret, and the{" "}
+            <span className="font-mono">api://</span> address above as <span className="font-mono">audience</span>. Keep
+            the token until it runs out: each one counts toward the monthly machine tokens.
+          </p>
+        )}
       </Card>
 
       <FormDialog
