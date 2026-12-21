@@ -88,8 +88,23 @@ Sign-in never calls the portal, so a portal outage does not block anyone from si
 The portal owns all role assignments: roles granted elsewhere are removed when a user is reconciled.
 
 Portal permissions (on `api://iam-portal`): `users:read|write`, `groups:read|write`, `roles:read|write|assign`,
-`applications:read|write`, `audit:read`. The **IAM Administrator** role holds all of them. Group owners manage their own
-group's members without any permission, and never its roles.
+`applications:read|write`, `audit:read`, `settings:write`. The **IAM Administrator** role holds all of them. Group
+owners manage their own group's members without any permission, and never its roles.
+
+**Settings.** The Settings page (`settings:write`) holds what members may do themselves and the site's name and
+branding. Both self-service switches are off until someone turns them on:
+
+- _Members can register applications_: anyone signed in with a verified email adds an application and becomes
+  its owner (below), up to a number per member (default 5). A few keys that read as the portal or the sign-in
+  service itself (`admin`, `auth`, `login`, `sso`, ...) are kept back.
+- _Members can create groups_: anyone signed in with a verified email creates a group and becomes its owner, up
+  to a number per member (default 10). Owners of such a group also rename and delete it; owners of a group
+  made with `groups:write` manage its members only. A group gives nothing until someone who may assign roles
+  gives it one, but its name reaches every application in its members' `groups` claim: applications should
+  give access through roles and permissions, not group names. Names such as `admins` and `owners` are kept back.
+
+Turning a switch off stops new ones; applications and groups already made stay with their owners. Service
+accounts never create either for themselves.
 
 **Application owners.** An application has one owner (a person can own several applications): whoever created
 it, until someone with `applications:write` names another on the application page. Without any portal permission
@@ -218,10 +233,13 @@ always wins over the setup page's.
 still require `D1_DATABASE_ID` and `OAUTH_KV_ID`, so an existing deployment never gets a new, empty database
 because a variable went missing.
 
-Branding is baked in at build time (`src/shared/branding.ts`, injected by `vite.config.ts`), and bootstrap
-applies the Auth0 side (client names, login page logo, the action's claim prefix): change a value, then build,
-deploy and run bootstrap. Renaming `APP_NAME` renames the Auth0 clients in place; the "IAM Administrator" role keeps
-its name. Changing `CLAIM_NAMESPACE` changes the claim names every app reads, so update those apps at the same time.
+The site's name and branding (`APP_NAME` to `LEGAL_UPDATED` above) are set on the portal's **Settings** page and
+stored in the database; no build or deploy is needed. The variables are only the defaults a build starts with: a
+field left empty on the page uses them (`src/shared/branding.ts`). A new name or login logo also goes to Auth0
+(client names, login page): the Worker applies it right away when it knows the claims prefix (setup page or
+`CLAIM_NAMESPACE`), and otherwise `npm run bootstrap` does, which reads the variables, so keep `APP_NAME` there in
+step. Renaming renames the Auth0 clients in place; the "IAM Administrator" role keeps its name. Changing
+`CLAIM_NAMESPACE` changes the claim names every app reads, so update those apps at the same time.
 
 Secrets are separate: `AUTH0_MGMT_CLIENT_ID` / `AUTH0_MGMT_CLIENT_SECRET` in `.dev.vars` locally and as
 Worker secrets in production.
@@ -289,7 +307,7 @@ Edit `theme.json` for other colors. Rebuilding the screens with real shadcn comp
 
 ## Public pages
 
-With `ORG_NAME` set, the Worker serves `/about`, `/privacy` and `/terms` without sign-in, filled in from the
+With an organization name set (Settings page, or `ORG_NAME`), the Worker serves `/about`, `/privacy` and `/terms` without sign-in, filled in from the
 branding settings (`src/legal/pages.ts`, styled by `public/legal.css`). Identity providers such as Google ask for
 these links on their OAuth consent screen. The text describes how this software handles data (Auth0 for sign-in,
 Cloudflare for hosting); it is a starting point, not legal advice. Have it reviewed, and edit `src/legal/pages.ts`

@@ -20,6 +20,11 @@ export const groups = sqliteTable("groups", {
   id: text().primaryKey(),
   name: text().notNull().unique(),
   description: text().notNull().default(""),
+  /**
+   * Created by a member for themselves (see portal settings) rather than by someone with
+   * groups:write. Its owners may also rename and delete it; other groups only groups:write may.
+   */
+  selfService: integer("self_service", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull().default(now),
   updatedAt: text("updated_at").notNull().default(now),
 });
@@ -131,6 +136,7 @@ export const auditLog = sqliteTable(
  * the "Deploy to Cloudflare" button. Keys are the environment variable names they stand in for,
  * e.g. AUTH0_DOMAIN; an environment variable with a value always wins. Never secrets: the Auth0
  * Management credentials stay Worker secrets.
+ * Also the portal's own settings, changed on its Settings page (src/api/portal-settings.ts).
  */
 export const settings = sqliteTable("settings", {
   key: text().primaryKey(),

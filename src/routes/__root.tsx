@@ -1,11 +1,22 @@
 import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ClientOnly, createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
-import { AppWindow, KeyRound, LayoutGrid, Loader2, LogOut, ScrollText, Users, UsersRound } from "lucide-react";
+import {
+  AppWindow,
+  KeyRound,
+  LayoutGrid,
+  Loader2,
+  LogOut,
+  ScrollText,
+  Settings,
+  Users,
+  UsersRound,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Avatar, Button, ConfirmProvider, cx } from "@/components/ui";
 import type { Me } from "@/lib/api";
+import { type SiteBranding, setSiteBranding, useSiteBranding } from "@/lib/branding";
 import { ownsAnApp, useMe } from "@/lib/me";
 import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
@@ -47,7 +58,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
 });
 
-type PublicConfig = { domain: string; clientId: string; audience: string; setup?: boolean };
+type PublicConfig = { domain: string; clientId: string; audience: string; setup?: boolean; branding?: SiteBranding };
 
 function Providers({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -56,6 +67,7 @@ function Providers({ children }: { children: ReactNode }) {
     fetch("/api/config")
       .then((r) => r.json() as Promise<PublicConfig>)
       .then((c) => {
+        setSiteBranding(c.branding);
         // A new deployment: the Worker's setup page connects it to Auth0.
         if (c.setup) window.location.replace("/setup");
         else if (c.clientId) setConfig(c);
@@ -82,9 +94,9 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** The configured logo (APP_LOGO_URL); decorative, the app name is always next to it or in the title. */
+/** The site's logo (Settings page); decorative, the app name is always next to it or in the title. */
 const Logo = ({ className }: { className: string }) => (
-  <img src={BRANDING.logoUrl} alt="" className={cx("shrink-0 rounded-lg object-contain", className)} />
+  <img src={useSiteBranding().logoUrl} alt="" className={cx("shrink-0 rounded-lg object-contain", className)} />
 );
 
 /** Full-screen status used while signing in or when sign-in fails. */
@@ -156,16 +168,24 @@ const NAV: NavItem[] = [
     label: "Groups",
     icon: <UsersRound />,
     permission: P.groupsRead,
-    also: (me) => me.groups.some((g) => g.isOwner),
+    also: (me) => me.groups.some((g) => g.isOwner) || me.selfService.groups,
   },
   { to: "/roles", label: "Roles", icon: <KeyRound />, permission: P.rolesRead },
-  { to: "/applications", label: "Applications", icon: <AppWindow />, permission: P.applicationsRead, also: ownsAnApp },
+  {
+    to: "/applications",
+    label: "Applications",
+    icon: <AppWindow />,
+    permission: P.applicationsRead,
+    also: (me) => ownsAnApp(me) || me.selfService.applications,
+  },
   { to: "/audit", label: "Audit log", icon: <ScrollText />, permission: P.auditRead },
+  { to: "/settings", label: "Settings", icon: <Settings />, permission: P.settingsWrite },
 ];
 
 function Sidebar() {
   const { logout } = useAuth0();
   const { data: me } = useMe();
+  const { appName } = useSiteBranding();
   const items = NAV.filter(
     (n) => !n.permission || me?.portalPermissions.includes(n.permission) || (me && n.also?.(me)),
   );
@@ -191,7 +211,7 @@ function Sidebar() {
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex items-center gap-2 px-5 py-5">
           <Logo className="h-7 w-7" />
-          <span className="font-semibold text-slate-900">{BRANDING.appName}</span>
+          <span className="font-semibold text-slate-900">{appName}</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">{items.map((n) => link(n))}</nav>
         {me && (
@@ -217,7 +237,7 @@ function Sidebar() {
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white lg:hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <span className="flex items-center gap-2 font-semibold text-slate-900">
-            <Logo className="h-5 w-5" /> {BRANDING.appName}
+            <Logo className="h-5 w-5" /> {appName}
           </span>
           <button
             type="button"

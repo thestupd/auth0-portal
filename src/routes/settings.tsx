@@ -1,0 +1,178 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useState } from "react";
+import { Card, ErrorNote, Field, Input, Page, PageSkeleton, SaveBar } from "@/components/ui";
+import { type BrandingValues, type PortalSettings, useAction, useGet } from "@/lib/api";
+import { setSiteBranding } from "@/lib/branding";
+import { Guard, hasPermission } from "@/lib/me";
+import { P } from "@/shared/permissions";
+
+export const Route = createFileRoute("/settings")({
+  component: () => (
+    <Guard allowed={hasPermission(P.settingsWrite)}>
+      <Settings />
+    </Guard>
+  ),
+});
+
+type Form = Omit<PortalSettings, "brandingDefaults">;
+
+const BRANDING_FIELDS: { key: keyof BrandingValues; label: string; hint: string; type?: string }[] = [
+  {
+    key: "appName",
+    label: "Site name",
+    hint: "In the sidebar, the browser tab, and the names of the sign-in clients.",
+  },
+  { key: "logoUrl", label: "Logo", hint: "Also the browser tab icon. An https:// address, or a path on this site." },
+  {
+    key: "orgName",
+    label: "Organization",
+    hint: "Who runs this site. With a name here, About, Privacy and Terms pages are served.",
+  },
+  { key: "ssoName", label: "Sign-in service name", hint: "What people call signing in here, on those pages." },
+  { key: "supportEmail", label: "Support email", hint: "The contact shown on those pages.", type: "email" },
+  {
+    key: "legalUpdated",
+    label: "Privacy and Terms last updated",
+    hint: "A date as it should read, such as 16 December 2026.",
+  },
+  { key: "loginLogoUrl", label: "Login page logo", hint: "An https:// address. Empty: this site's own logo." },
+  { key: "tenantLogoUrl", label: "Auth0 tenant logo", hint: "An https:// address. Empty: the login page logo." },
+];
+
+function Settings() {
+  const { data, error, isLoading } = useGet<PortalSettings>("/settings");
+  const [form, setForm] = useState<Form | null>(null);
+  const save = useAction((api, body: Form) => api<PortalSettings>("/settings", { method: "PUT", body }), {
+    success: "Settings saved",
+  });
+
+  const saved: Form | null = data ? (({ brandingDefaults: _, ...rest }) => rest)(data) : null;
+  // Start from what is saved, and again after each save.
+  const savedKey = JSON.stringify(saved);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: savedKey stands for saved
+  useEffect(() => setForm(saved), [savedKey]);
+
+  if (error) return <ErrorNote error={error} />;
+  if (isLoading || !data || !form || !saved) return <PageSkeleton />;
+
+  const dirty = JSON.stringify(form) !== savedKey;
+  const limit = (key: "applicationLimit" | "groupLimit", value: string) =>
+    setForm({ ...form, [key]: Math.min(100, Math.max(1, Math.round(Number(value)) || 1)) });
+
+  return (
+    <Page title="Settings" description="How this site presents itself, and what its members may do without asking.">
+      <div className="space-y-6">
+        <Card
+          title="Self-service"
+          description="What every member may do themselves, without a portal permission. Both are off until you turn them on."
+        >
+          <div className="space-y-6">
+            <Switch
+              checked={form.selfServiceApplications}
+              onChange={(v) => setForm({ ...form, selfServiceApplications: v })}
+              title="Members can register applications"
+              hint="Anyone signed in can add an application to get sign-in for it. They become its owner: they manage its sign-in client, permissions and roles, and decide who gets those roles."
+            >
+              <Field label="Applications per member" hint="The most one member can own this way (1 to 100).">
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="block max-w-28"
+                  value={form.applicationLimit}
+                  onChange={(e) => limit("applicationLimit", e.target.value)}
+                />
+              </Field>
+            </Switch>
+            <Switch
+              checked={form.selfServiceGroups}
+              onChange={(v) => setForm({ ...form, selfServiceGroups: v })}
+              title="Members can create groups"
+              hint="Anyone signed in can create a group and becomes its owner: they manage its members, rename it and delete it. A group gives nothing until someone who may assign roles gives it one. Its name still reaches every application in its members' tokens, so applications should give access through roles, not through group names."
+            >
+              <Field label="Groups per member" hint="The most one member can own this way (1 to 100).">
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="block max-w-28"
+                  value={form.groupLimit}
+                  onChange={(e) => limit("groupLimit", e.target.value)}
+                />
+              </Field>
+            </Switch>
+          </div>
+        </Card>
+
+        <Card
+          title="Site name and branding"
+          description="Leave a field empty to use the default this deployment was built with, shown in grey."
+        >
+          <div className="grid gap-5 sm:grid-cols-2">
+            {BRANDING_FIELDS.map((f) => (
+              <Field key={f.key} label={f.label} hint={f.hint}>
+                <Input
+                  type={f.type ?? "text"}
+                  value={form.branding[f.key]}
+                  placeholder={data.brandingDefaults[f.key]}
+                  onChange={(e) => setForm({ ...form, branding: { ...form.branding, [f.key]: e.target.value } })}
+                />
+              </Field>
+            ))}
+          </div>
+          <p className="mt-5 text-xs text-slate-500">
+            A new site name or login logo is also applied to the sign-in service. That can take up to an hour.
+          </p>
+        </Card>
+
+        <SaveBar
+          dirty={dirty}
+          saving={save.isPending}
+          onDiscard={() => setForm(saved)}
+          onSave={() =>
+            save.mutate(form, {
+              onSuccess: (s) =>
+                setSiteBranding({
+                  appName: s.branding.appName || s.brandingDefaults.appName,
+                  logoUrl: s.branding.logoUrl || s.brandingDefaults.logoUrl,
+                }),
+            })
+          }
+        />
+      </div>
+    </Page>
+  );
+}
+
+/** A setting that is on or off, with what it needs once it is on. */
+function Switch({
+  checked,
+  onChange,
+  title,
+  hint,
+  children,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  title: string;
+  hint: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div>
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 accent-slate-900"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          <span className="block text-sm font-medium text-slate-900">{title}</span>
+          <span className="block max-w-2xl text-xs text-slate-500">{hint}</span>
+        </span>
+      </label>
+      {checked && children && <div className="mt-3 ml-7">{children}</div>}
+    </div>
+  );
+}

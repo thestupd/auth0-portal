@@ -3,12 +3,12 @@ import { AppWindow, Plus } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, FormDialog, Input, Page, Table, Td } from "@/components/ui";
 import { type Application, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, ownsAnApp, useCan } from "@/lib/me";
+import { Guard, hasPermission, ownsAnApp, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/applications/")({
   component: () => (
-    <Guard allowed={(me) => hasPermission(P.applicationsRead)(me) || ownsAnApp(me)}>
+    <Guard allowed={(me) => hasPermission(P.applicationsRead)(me) || ownsAnApp(me) || me.selfService.applications}>
       <Applications />
     </Guard>
   ),
@@ -24,24 +24,31 @@ const slugify = (s: string) =>
 
 function Applications() {
   const can = useCan();
+  const { data: me } = useMe();
   const navigate = useNavigate();
   const { data, error, isLoading } = useGet<Application[]>("/applications");
+  // Without applications:write a member registers their own, where the portal's settings allow it.
+  const registers = !can(P.applicationsWrite) && Boolean(me?.selfService.applications);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(blank);
   const [keyTouched, setKeyTouched] = useState(false);
   const create = useAction((api, body: object) => api<Application>("/applications", { method: "POST", body }), {
     success: (a) => `${a.name} created`,
   });
-  const newButton = can(P.applicationsWrite) && (
+  const newButton = (can(P.applicationsWrite) || registers) && (
     <Button icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
-      New application
+      {registers ? "Register application" : "New application"}
     </Button>
   );
 
   return (
     <Page
       title="Applications"
-      description="Each application has its own permissions. People need its access permission, through a role, to sign in to it."
+      description={
+        can(P.applicationsRead)
+          ? "Each application has its own permissions. People need its access permission, through a role, to sign in to it."
+          : "Applications you own. Register one to give it sign-in through the portal: you manage its permissions, its roles and who gets them."
+      }
       actions={newButton}
     >
       <Card flush>
@@ -77,8 +84,12 @@ function Applications() {
       <FormDialog
         open={open}
         onClose={() => setOpen(false)}
-        title="New application"
-        description="Creates an Auth0 API with an access permission, and optionally a sign-in client."
+        title={registers ? "Register application" : "New application"}
+        description={
+          registers
+            ? "Creates the application with an access permission and, optionally, a sign-in client. You become its owner."
+            : "Creates an Auth0 API with an access permission, and optionally a sign-in client."
+        }
         submitLabel="Create application"
         submitting={create.isPending}
         onSubmit={() =>
