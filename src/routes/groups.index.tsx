@@ -16,12 +16,16 @@ import {
   Td,
 } from "@/components/ui";
 import { type GroupSummary, useAction, useGet } from "@/lib/api";
-import { Guard, useCan } from "@/lib/me";
+import { Guard, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/groups/")({
   component: () => (
-    <Guard allowed={(me) => me.portalPermissions.includes(P.groupsRead) || me.groups.some((g) => g.isOwner)}>
+    <Guard
+      allowed={(me) =>
+        me.portalPermissions.includes(P.groupsRead) || me.groups.some((g) => g.isOwner) || me.selfService.groups
+      }
+    >
       <Groups />
     </Guard>
   ),
@@ -29,6 +33,7 @@ export const Route = createFileRoute("/groups/")({
 
 function Groups() {
   const can = useCan();
+  const { data: me } = useMe();
   const navigate = useNavigate();
   const { data, error, isLoading } = useGet<GroupSummary[]>("/groups");
   const [q, setQ] = useState("");
@@ -40,7 +45,9 @@ function Groups() {
 
   const needle = q.trim().toLowerCase();
   const shown = (data ?? []).filter((g) => `${g.name} ${g.description}`.toLowerCase().includes(needle));
-  const newButton = can(P.groupsWrite) && (
+  // Without groups:write a member creates their own group, where the portal's settings allow it.
+  const ownGroup = !can(P.groupsWrite) && Boolean(me?.selfService.groups);
+  const newButton = (can(P.groupsWrite) || ownGroup) && (
     <Button icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
       New group
     </Button>
@@ -52,7 +59,9 @@ function Groups() {
       description={
         can(P.groupsRead)
           ? "Members of a group get all of its roles. Owners can manage members themselves."
-          : "Groups you own. You can add and remove their members."
+          : ownGroup
+            ? "Groups you own. You can add and remove their members, and create groups of your own."
+            : "Groups you own. You can add and remove their members."
       }
       actions={newButton}
     >

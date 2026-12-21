@@ -1,22 +1,43 @@
 import { describe, expect, it } from "vitest";
 import {
+  activationState,
+  clientRequestProblem,
+  clientTypeOf,
+  clientTypeSettings,
+  DEFAULT_PORTAL_SETTINGS,
+  decidesByPermission,
   diffRoles,
+  grantedScopes,
+  grantSubject,
+  hasSecret,
   isActive,
+  isClientKind,
+  isPublicClient,
+  issuedToPortal,
   laterExpiry,
   linkProblem,
   ownerChangeProblem,
+  parseDomains,
   parseExpiry,
+  parsePortalSettings,
   pickPrimary,
   planChanges,
   planFrom,
+  portalSettingsFrom,
+  projectMonth,
+  roleAudiences,
   sameList,
+  scopedRoleProblem,
+  selfServiceProblem,
   serviceClientId,
+  signsIn,
   splitUserId,
   syncGuard,
   toDbTime,
   tokenPermissions,
   ungrantablePortalPermissions,
   urlProblem,
+  usageMetric,
   withheldPortalPermissions,
 } from "./policy";
 
@@ -234,6 +255,29 @@ describe("ownerChangeProblem", () => {
   });
 });
 
+describe("roles and their application", () => {
+  const perm = (api: string, name = "access") => ({ resource_server_identifier: api, permission_name: name });
+  const grafana = "api://grafana";
+  const argocd = "api://argocd";
+
+  it("lists the applications a set of permissions comes from", () => {
+    expect(roleAudiences([perm(grafana), perm(grafana, "dashboards:edit")])).toEqual([grafana]);
+    expect(roleAudiences([perm(grafana), perm(argocd)])).toEqual([argocd, grafana]);
+    expect(roleAudiences([])).toEqual([]);
+  });
+
+  it("lets an application role hold its own application's permissions, or none", () => {
+    expect(scopedRoleProblem(grafana, [perm(grafana), perm(grafana, "dashboards:edit")])).toBeNull();
+    expect(scopedRoleProblem(grafana, [])).toBeNull();
+  });
+  it("refuses another application's permissions in an application role", () => {
+    expect(scopedRoleProblem(grafana, [perm(argocd)])).toMatch(/own application/);
+    expect(scopedRoleProblem(grafana, [perm(grafana), perm("api://iam-portal", "roles:assign")])).toMatch(
+      /own application/,
+    );
+  });
+});
+
 describe("urlProblem", () => {
   it("accepts https, and http on this machine", () => {
     for (const u of ["https://app.example.com/cb", "http://localhost:3000/cb", "http://127.0.0.1/x"])
@@ -249,5 +293,340 @@ describe("urlProblem", () => {
     ])
       expect(urlProblem(u)).toMatch(/https/);
     expect(urlProblem("not a url")).toMatch(/valid/);
+  });
+});
+
+describe("portal settings", () => {
+  it("are all off until stored, with limits that fall back when unreadable", () => {
+    expect(portalSettingsFrom({})).toEqual(DEFAULT_PORTAL_SETTINGS);
+    expect(DEFAULT_PORTAL_SETTINGS.selfServiceApplications).toBe(false);
+    expect(DEFAULT_PORTAL_SETTINGS.selfServiceGroups).toBe(false);
+    expect(
+      portalSettingsFrom({
+        SELF_SERVICE_APPLICATIONS: "true",
+        SELF_SERVICE_APPLICATION_LIMIT: "3",
+        SELF_SERVICE_GROUPS: "yes",
+        SELF_SERVICE_GROUP_LIMIT: "0",
+      }),
+    ).toEqual({
+      selfServiceApplications: true,
+      applicationLimit: 3,
+      selfServiceGroups: false,
+      groupLimit: 10,
+      accessRequests: false,
+      activationRequired: false,
+      autoActivateDomains: [],
+      tokenLifetimeDays: 7,
+      m2mMonthlyQuota: 1000,
+      requireApiGrants: false,
+    });
+  });
+
+  it("accept only switches as booleans and limits from 1 to 100", () => {
+    expect(parsePortalSettings({ selfServiceGroups: true, groupLimit: 2, other: 1 })).toEqual({
+      selfServiceGroups: true,
+      groupLimit: 2,
+    });
+    expect(() => parsePortalSettings({ selfServiceApplications: "true" })).toThrow(/true or false/);
+    expect(() => parsePortalSettings({ applicationLimit: 0 })).toThrow(/1 to 100/);
+    expect(() => parsePortalSettings({ groupLimit: 1.5 })).toThrow(/1 to 100/);
+    expect(() => parsePortalSettings({ groupLimit: 101 })).toThrow(/1 to 100/);
+  });
+});
+
+describe("selfServiceProblem", () => {
+  const ok = { what: "applications", enabled: true, service: false, emailVerified: true, owned: 0, limit: 2 } as const;
+
+  it("lets a verified member create up to the limit when it is turned on", () => {
+    expect(selfServiceProblem(ok)).toBeNull();
+    expect(selfServiceProblem({ ...ok, owned: 1 })).toBeNull();
+    expect(selfServiceProblem({ ...ok, owned: 2 })).toMatch(/already own 2 applications/);
+  });
+
+  it("refuses when it is off, for service accounts and for unverified emails", () => {
+    expect(selfServiceProblem({ ...ok, enabled: false })).toMatch(/turn that on in Settings/);
+    expect(selfServiceProblem({ ...ok, service: true })).toMatch(/service account/);
+    expect(selfServiceProblem({ ...ok, emailVerified: false })).toMatch(/Verify your email/);
+    expect(selfServiceProblem({ ...ok, what: "groups", enabled: false })).toMatch(/create groups themselves/);
+  });
+});
+
+describe("access requests", () => {
+  const has =
+    (...held: string[]) =>
+    (p: string) =>
+      held.includes(p);
+
+  it("are off until turned on, and the switch is a boolean", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.accessRequests).toBe(false);
+    expect(portalSettingsFrom({ ACCESS_REQUESTS: "true" }).accessRequests).toBe(true);
+    expect(parsePortalSettings({ accessRequests: true })).toEqual({ accessRequests: true });
+    expect(() => parsePortalSettings({ accessRequests: 1 })).toThrow(/true or false/);
+  });
+
+  it("are decided with roles:assign for people and groups", () => {
+    expect(decidesByPermission("user", has("roles:assign"))).toBe(true);
+    expect(decidesByPermission("group", has("roles:assign"))).toBe(true);
+    expect(decidesByPermission("user", has("applications:write", "roles:write"))).toBe(false);
+  });
+
+  it("need applications:write as well for a service account", () => {
+    expect(decidesByPermission("service", has("roles:assign"))).toBe(false);
+    expect(decidesByPermission("service", has("applications:write"))).toBe(false);
+    expect(decidesByPermission("service", has("applications:write", "roles:assign"))).toBe(true);
+  });
+
+  it("give a service account the role's permissions of that application only, keeping what it has", () => {
+    const role = [
+      { resource_server_identifier: "api://grafana", permission_name: "dashboards:read" },
+      { resource_server_identifier: "api://grafana", permission_name: "access" },
+      { resource_server_identifier: "api://iam-portal", permission_name: "users:write" },
+    ];
+    expect(grantedScopes(["alerts:read", "access"], role, "api://grafana")).toEqual({
+      scope: ["alerts:read", "access", "dashboards:read"],
+      added: ["dashboards:read"],
+    });
+    expect(grantedScopes([], role, "api://wiki")).toEqual({ scope: [], added: [] });
+  });
+});
+
+describe("activation", () => {
+  const since = "2026-12-21T00:00:00.000Z";
+  const rules = { since, domains: ["fpt.com"] };
+  const fresh = { createdAt: "2026-12-22T08:00:00.000Z", email: "new@other.com", emailVerified: true };
+
+  it("is off by default: every account is active, whatever was decided before", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.activationRequired).toBe(false);
+    expect(activationState(fresh, { since: null, domains: [] })).toBe("active");
+    expect(activationState({ ...fresh, activated: false }, { since: null, domains: [] })).toBe("active");
+  });
+
+  it("makes an account created after it was turned on wait for approval", () => {
+    expect(activationState(fresh, rules)).toBe("pending");
+    expect(activationState({ ...fresh, activated: true }, rules)).toBe("active");
+    expect(activationState({ email: "x@other.com" }, rules)).toBe("pending");
+  });
+
+  it("keeps accounts that existed before it was turned on", () => {
+    expect(activationState({ ...fresh, createdAt: "2026-12-20T23:59:59.000Z" }, rules)).toBe("active");
+  });
+
+  it("activates a verified email of a listed domain, and only that", () => {
+    expect(activationState({ ...fresh, email: "An@FPT.com" }, rules)).toBe("active");
+    expect(activationState({ ...fresh, email: "an@fpt.com", emailVerified: false }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "an@fpt.com.evil.test" }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "an@notfpt.com" }, rules)).toBe("pending");
+    expect(activationState({ ...fresh, email: "fpt.com@evil.test" }, rules)).toBe("pending");
+  });
+
+  it("lets a deactivation win over the domain and the account's age", () => {
+    expect(activationState({ ...fresh, email: "an@fpt.com", activated: false }, rules)).toBe("deactivated");
+    expect(activationState({ createdAt: "2020-01-01T00:00:00.000Z", activated: false }, rules)).toBe("deactivated");
+  });
+
+  it("reads domains leniently and refuses what is not one", () => {
+    expect(parseDomains([" @FPT.com ", "fpt.com", "", "sub.example.org"])).toEqual(["fpt.com", "sub.example.org"]);
+    expect(parsePortalSettings({ activationRequired: true, autoActivateDomains: ["fpt.com"] })).toEqual({
+      activationRequired: true,
+      autoActivateDomains: ["fpt.com"],
+    });
+    expect(
+      portalSettingsFrom({ ACTIVATION_REQUIRED: "true", AUTO_ACTIVATE_DOMAINS: "fpt.com,example.org" }),
+    ).toMatchObject({
+      activationRequired: true,
+      autoActivateDomains: ["fpt.com", "example.org"],
+    });
+    for (const bad of ["fpt", "a@fpt.com", "*.fpt.com", "fpt.com/x", "fpt .com"])
+      expect(() => parseDomains([bad])).toThrow(/not an email domain/);
+    expect(() => parseDomains("fpt.com")).toThrow(/list of domains/);
+    expect(() => parseDomains(Array.from({ length: 30 }, (_, i) => `domain-number-${i}.example.com`))).toThrow(/255/);
+  });
+});
+
+describe("machine tokens", () => {
+  const domains = ["acme.eu.auth0.com", "login.acme.com"];
+  const internal = ["mgmt-client"];
+
+  it("last 7 days and count against 1,000 a month unless the settings say otherwise", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.tokenLifetimeDays).toBe(7);
+    expect(DEFAULT_PORTAL_SETTINGS.m2mMonthlyQuota).toBe(1000);
+    expect(portalSettingsFrom({ TOKEN_LIFETIME_DAYS: "30", M2M_MONTHLY_QUOTA: "5000" })).toMatchObject({
+      tokenLifetimeDays: 30,
+      m2mMonthlyQuota: 5000,
+    });
+    expect(portalSettingsFrom({ TOKEN_LIFETIME_DAYS: "31", M2M_MONTHLY_QUOTA: "0" })).toMatchObject({
+      tokenLifetimeDays: 7,
+      m2mMonthlyQuota: 1000,
+    });
+    expect(parsePortalSettings({ tokenLifetimeDays: 1, m2mMonthlyQuota: 25000 })).toEqual({
+      tokenLifetimeDays: 1,
+      m2mMonthlyQuota: 25000,
+    });
+    expect(() => parsePortalSettings({ tokenLifetimeDays: 31 })).toThrow(/1 to 30/);
+    expect(() => parsePortalSettings({ tokenLifetimeDays: 0.5 })).toThrow(/1 to 30/);
+    expect(() => parsePortalSettings({ m2mMonthlyQuota: 0 })).toThrow(/whole number/);
+  });
+
+  it("count toward the quota when they are for one of the tenant's own APIs", () => {
+    expect(usageMetric({ type: "seccft", audience: "api://grafana", client_id: "sa1" }, domains, internal)).toBe("m2m");
+    expect(usageMetric({ type: "seccft", client_id: "sa1" }, domains, internal)).toBe("m2m");
+  });
+
+  it("do not count when they are for Auth0's own APIs", () => {
+    expect(
+      usageMetric(
+        { type: "seccft", audience: "https://acme.eu.auth0.com/api/v2/", client_id: "sa1" },
+        domains,
+        internal,
+      ),
+    ).toBe("m2m_internal");
+    expect(usageMetric({ type: "seccft", client_id: "mgmt-client" }, domains, internal)).toBe("m2m_internal");
+    // A look-alike host is somebody's own API.
+    expect(usageMetric({ type: "seccft", audience: "https://acme.eu.auth0.com.evil.test/" }, domains, internal)).toBe(
+      "m2m",
+    );
+  });
+
+  it("are told apart from sign-ins, failures and sign-ups, and other events are left out", () => {
+    expect(usageMetric({ type: "feccft" }, domains, internal)).toBe("m2m_failed");
+    expect(usageMetric({ type: "s" }, domains, internal)).toBe("login");
+    for (const type of ["f", "fp", "fu"]) expect(usageMetric({ type }, domains, internal)).toBe("login_failed");
+    expect(usageMetric({ type: "ss" }, domains, internal)).toBe("signup");
+    expect(usageMetric({ type: "slo" }, domains, internal)).toBeNull();
+  });
+
+  it("are projected to the end of the month at the rate so far", () => {
+    expect(projectMonth(300, new Date("2026-12-11T00:00:00Z"))).toBe(930);
+    expect(projectMonth(0, new Date("2026-12-11T00:00:00Z"))).toBe(0);
+    expect(projectMonth(28, new Date("2027-02-15T00:00:00Z"))).toBe(56);
+    // The first hour of a month does not divide by zero.
+    expect(Number.isFinite(projectMonth(5, new Date("2026-12-01T00:00:00Z")))).toBe(true);
+  });
+});
+
+describe("issuedToPortal", () => {
+  const portal = ["spa-client", "mcp-client"];
+
+  it("accepts a token issued to the portal's own app or its MCP client", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "spa-client" }, portal)).toBe(true);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "mcp-client" }, portal)).toBe(true);
+  });
+
+  it("refuses a token another application's sign-in client got for the portal's audience", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "someones-app" }, portal)).toBe(false);
+  });
+
+  it("refuses a token that names no client, and everything when the portal's clients are unknown", () => {
+    expect(issuedToPortal({ sub: "google-oauth2|1" }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "" }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: ["spa-client"] }, portal)).toBe(false);
+    expect(issuedToPortal({ sub: "google-oauth2|1", azp: "spa-client" }, [])).toBe(false);
+  });
+});
+
+describe("one application calling another", () => {
+  const admin = (p: string) => ["applications:write", "roles:assign"].includes(p);
+  const assigner = (p: string) => p === "roles:assign";
+
+  it("is a request for a client, decided like any change to what a machine may do", () => {
+    for (const kind of ["service", "application", "delegated"] as const) {
+      expect(isClientKind(kind)).toBe(true);
+      expect(decidesByPermission(kind, admin)).toBe(true);
+      expect(decidesByPermission(kind, assigner)).toBe(false);
+    }
+    for (const kind of ["user", "group"] as const) {
+      expect(isClientKind(kind)).toBe(false);
+      expect(decidesByPermission(kind, assigner)).toBe(true);
+    }
+  });
+
+  it("ends in a client grant as itself, or a user grant when it acts for its signed-in users", () => {
+    expect(grantSubject("application")).toBe("client");
+    expect(grantSubject("service")).toBe("client");
+    expect(grantSubject("delegated")).toBe("user");
+  });
+
+  it("needs no approval for signed-in users until the setting says so", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.requireApiGrants).toBe(false);
+    expect(portalSettingsFrom({ REQUIRE_API_GRANTS: "true" }).requireApiGrants).toBe(true);
+    expect(parsePortalSettings({ requireApiGrants: true })).toEqual({ requireApiGrants: true });
+    expect(() => parsePortalSettings({ requireApiGrants: "yes" })).toThrow(/true or false/);
+  });
+});
+
+describe("client types", () => {
+  it("are read from what Auth0 holds, and a client with a secret is the default", () => {
+    expect(clientTypeOf({ app_type: "regular_web", token_endpoint_auth_method: "client_secret_post" })).toBe("web");
+    expect(clientTypeOf({})).toBe("web");
+    expect(clientTypeOf({ app_type: "spa", token_endpoint_auth_method: "none" })).toBe("spa");
+    expect(clientTypeOf({ app_type: "native", token_endpoint_auth_method: "none" })).toBe("native");
+    // Made public in the Auth0 dashboard without changing its type: still no secret to call with.
+    expect(clientTypeOf({ app_type: "regular_web", token_endpoint_auth_method: "none" })).toBe("spa");
+  });
+
+  it("are public when they keep no secret", () => {
+    expect(isPublicClient("web")).toBe(false);
+    expect(isPublicClient("spa")).toBe(true);
+    expect(isPublicClient("native")).toBe(true);
+  });
+
+  it("tell Auth0 how the client proves itself, and for a browser app where it runs", () => {
+    expect(clientTypeSettings("web", ["https://a.example/cb"])).toEqual({
+      app_type: "regular_web",
+      token_endpoint_auth_method: "client_secret_post",
+    });
+    expect(clientTypeSettings("native", ["https://a.example/cb"])).toEqual({
+      app_type: "native",
+      token_endpoint_auth_method: "none",
+    });
+    expect(
+      clientTypeSettings("spa", [
+        "https://a.example/cb",
+        "https://a.example/silent",
+        "http://localhost:5173/cb",
+        "nope",
+      ]),
+    ).toEqual({
+      app_type: "spa",
+      token_endpoint_auth_method: "none",
+      web_origins: ["http://localhost:5173", "https://a.example"],
+    });
+  });
+});
+
+describe("an application's clients", () => {
+  it("include machine clients, which were service accounts", () => {
+    expect(clientTypeOf({ app_type: "non_interactive", token_endpoint_auth_method: "client_secret_post" })).toBe(
+      "machine",
+    );
+    expect(clientTypeSettings("machine", [])).toEqual({
+      app_type: "non_interactive",
+      token_endpoint_auth_method: "client_secret_post",
+    });
+  });
+
+  it("call as themselves only with a secret, and sign people in unless they are machines", () => {
+    expect((["web", "spa", "native", "machine"] as const).filter(hasSecret)).toEqual(["web", "machine"]);
+    expect((["web", "spa", "native", "machine"] as const).filter(signsIn)).toEqual(["web", "spa", "native"]);
+    expect(isPublicClient("machine")).toBe(false);
+  });
+
+  it("can be asked for as themselves only with a secret", () => {
+    for (const kind of ["application", "service"] as const) {
+      expect(clientRequestProblem(kind, "web")).toBeNull();
+      expect(clientRequestProblem(kind, "machine")).toBeNull();
+      expect(clientRequestProblem(kind, "spa")).toMatch(/no secret/);
+      expect(clientRequestProblem(kind, "native")).toMatch(/no secret/);
+    }
+  });
+
+  it("can be asked to act for signed-in users only when people sign in through them", () => {
+    for (const type of ["web", "spa", "native"] as const) expect(clientRequestProblem("delegated", type)).toBeNull();
+    expect(clientRequestProblem("delegated", "machine")).toMatch(/signs nobody in/);
+  });
+
+  it("are never the subject of a request for a person or a group", () => {
+    expect(clientRequestProblem("user", "web")).not.toBeNull();
+    expect(clientRequestProblem("group", "machine")).not.toBeNull();
   });
 });

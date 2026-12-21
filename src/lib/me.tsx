@@ -19,3 +19,14 @@ export function Guard({ allowed, children }: { allowed: (me: Me) => boolean; chi
 }
 
 export const hasPermission = (p: PortalPermission) => (me: Me) => me.portalPermissions.includes(p);
+
+/** Owns at least one application. */
+export const ownsAnApp = (me: Me) => me.ownedApps.length > 0;
+/** May see this application: applications:read (or write), or its owner. */
+export const viewsApp = (appKey: string) => (me: Me) =>
+  me.portalPermissions.includes("applications:read") ||
+  me.portalPermissions.includes("applications:write") ||
+  me.ownedApps.includes(appKey);
+/** May manage this application, its permissions, its roles and who gets them: applications:write, or its owner. */
+export const managesApp = (appKey: string) => (me: Me) =>
+  me.portalPermissions.includes("applications:write") || me.ownedApps.includes(appKey);

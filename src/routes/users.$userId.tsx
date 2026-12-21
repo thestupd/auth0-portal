@@ -25,7 +25,7 @@ import {
   useConfirm,
 } from "@/components/ui";
 import { type OffboardResult, type RoleSummary, type UserDetail, useAction, useGet } from "@/lib/api";
-import { Guard, hasPermission, useCan } from "@/lib/me";
+import { Guard, hasPermission, useCan, useMe } from "@/lib/me";
 import { P } from "@/shared/permissions";
 
 export const Route = createFileRoute("/users/$userId")({
@@ -45,6 +45,7 @@ const endsOf = (u: UserDetail): Ends =>
 function UserPage() {
   const { userId } = Route.useParams();
   const can = useCan();
+  const { data: me } = useMe();
   const confirm = useConfirm();
   const path = `/users/${encodeURIComponent(userId)}`;
   const { data: user, error, isLoading } = useGet<UserDetail>(path);
@@ -68,6 +69,9 @@ function UserPage() {
   const offboard = useAction((api) => api<OffboardResult>(`${path}/offboard`, { method: "POST" }), {
     success: (r) =>
       `Offboarded: removed from ${r.removedGroups} group(s) and ${r.removedRoles} direct role(s), signed out`,
+  });
+  const activate = useAction((api, active: boolean) => api(`${path}/activation`, { method: "PUT", body: { active } }), {
+    success: (_, active) => (active ? "User activated" : "User deactivated"),
   });
   const block = useAction((api, blocked: boolean) => api(path, { method: "PATCH", body: { blocked } }), {
     success: (_, blocked) => (blocked ? "User blocked" : "User unblocked"),
@@ -110,6 +114,8 @@ function UserPage() {
         <span className="flex items-center gap-3">
           <Avatar src={user.picture} label={label} />
           {label}
+          {user.activation === "pending" && <Badge tone="amber">Waiting for approval</Badge>}
+          {user.activation === "deactivated" && <Badge>Deactivated</Badge>}
           {user.blocked && <Badge tone="red">Blocked</Badge>}
         </span>
       }
@@ -125,6 +131,35 @@ function UserPage() {
               title="Re-apply this user's roles and groups to Auth0"
             >
               Sync
+            </Button>
+          )}
+          {can(P.usersWrite) && user.activation !== "active" && (
+            <Button
+              icon={<UserCheck className="h-4 w-4" />}
+              loading={activate.isPending}
+              onClick={() => activate.mutate(true)}
+            >
+              {user.activation === "pending" ? "Approve" : "Activate"}
+            </Button>
+          )}
+          {can(P.usersWrite) && user.activation === "active" && me?.selfService.activation && (
+            <Button
+              variant="secondary"
+              loading={activate.isPending}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `Deactivate ${label}?`,
+                    description:
+                      "They won't be able to sign in to any application until activated again. Their groups and roles stay.",
+                    confirmLabel: "Deactivate",
+                    danger: true,
+                  })
+                )
+                  activate.mutate(false);
+              }}
+            >
+              Deactivate
             </Button>
           )}
           {can(P.usersWrite) &&

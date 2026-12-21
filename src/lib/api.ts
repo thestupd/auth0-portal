@@ -89,6 +89,10 @@ export function useAction<V = void, R = unknown>(
 export type Perm = { app: string; value: string };
 export type Me = UserDetail & {
   portalPermissions: PortalPermission[];
+  /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
+  ownedApps: string[];
+  /** What the portal's settings let every member do themselves. */
+  selfService: { applications: boolean; groups: boolean; requests: boolean; activation: boolean; apiGrants: boolean };
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -98,6 +102,8 @@ export type UserSummary = {
   name: string | null;
   picture: string | null;
   blocked: boolean;
+  /** "pending": waits for approval before it can sign in. Always "active" while approval is off. */
+  activation: "active" | "pending" | "deactivated";
   lastLogin: string | null;
   groups: string[];
 };
@@ -143,6 +149,8 @@ export type GroupDetail = {
   name: string;
   description: string;
   createdAt: string;
+  /** Created by a member for themselves: its owners may also rename and delete it. */
+  selfService: boolean;
   canManageMembers: boolean;
   canEdit: boolean;
   canAssignRoles: boolean;
@@ -158,15 +166,39 @@ export type GroupDetail = {
   invites: { email: string; isOwner: boolean; expiresAt: string | null; createdAt: string }[];
   roles: { id: string; name: string }[];
 };
-export type RoleSummary = { id: string; name: string; description: string; groups: number; directUsers: number };
+export type RoleSummary = {
+  id: string;
+  name: string;
+  description: string;
+  /** The application the role belongs to; null for a combination role. */
+  app: string | null;
+  groups: number;
+  directUsers: number;
+};
 export type RoleDetail = {
   id: string;
   name: string;
   description: string;
+  /** The application the role belongs to; null for a combination role. */
+  app: string | null;
+  /** Listed for members to ask for. */
+  requestable: boolean;
+  /** Whether the caller may rename it, change its permissions and delete it. */
+  canEdit: boolean;
+  /** Whether the caller may give it to groups and users. */
+  canGrant: boolean;
   permissions: Perm[];
   groups: { id: string; name: string }[];
-  directUsers: { userId: string; email: string | null; name: string | null }[];
+  directUsers: { userId: string; email: string | null; name: string | null; expiresAt: string | null }[];
 };
+export type AppOwner = {
+  userId: string;
+  email: string | null;
+  name: string | null;
+  picture: string | null;
+  addedAt: string;
+};
+export type AppRole = { id: string; name: string; description: string };
 export type Application = {
   key: string;
   name: string;
@@ -175,11 +207,42 @@ export type Application = {
   builtIn: boolean;
   client: {
     clientId: string;
+    /** web keeps a secret; spa and native are public and cannot call anything as themselves. */
+    type: ClientType;
     description: string;
     launchUrl: string;
     callbacks: string[];
     logoutUrls: string[];
   } | null;
+};
+export type ClientType = "web" | "spa" | "native" | "machine";
+export const CLIENT_TYPE_LABEL: Record<ClientType, string> = {
+  web: "Web application (a server keeps a secret)",
+  spa: "Single-page app (runs in the browser, no secret)",
+  native: "Native app (mobile or desktop, no secret)",
+  machine: "Machine (a job, script or service; signs nobody in)",
+};
+export const CLIENT_TYPE_SHORT: Record<ClientType, string> = {
+  web: "Web application",
+  spa: "Single-page app",
+  native: "Native app",
+  machine: "Machine",
+};
+/** The types people sign in through; a machine client only calls as itself. */
+export const SIGN_IN_TYPES: readonly ClientType[] = ["web", "spa", "native"];
+export const clientHasSecret = (t: ClientType) => t === "web" || t === "machine";
+/** One of an application's clients (GET /applications/:key/clients). */
+export type AppClient = {
+  clientId: string;
+  name: string;
+  description: string;
+  type: ClientType;
+  /** The sign-in client made with the application: edited in the card above the list. */
+  primary: boolean;
+  callbacks: string[];
+  logoutUrls: string[];
+  /** What it may do on the application's own API as itself. */
+  permissions: string[];
 };
 export type ServiceAccount = { clientId: string; name: string; description: string; permissions: string[] };
 export type ServiceAccountCredentials = { clientId: string; clientSecret: string; tokenUrl: string; audience: string };
@@ -206,4 +269,112 @@ export type OffboardResult = {
   removedRoles: number;
   removedInvites: number;
   problems: string[];
+};
+
+export type BrandingValues = {
+  appName: string;
+  logoUrl: string;
+  orgName: string;
+  ssoName: string;
+  supportEmail: string;
+  legalUpdated: string;
+  loginLogoUrl: string;
+  tenantLogoUrl: string;
+};
+export type PortalSettings = {
+  selfServiceApplications: boolean;
+  applicationLimit: number;
+  selfServiceGroups: boolean;
+  groupLimit: number;
+  accessRequests: boolean;
+  activationRequired: boolean;
+  autoActivateDomains: string[];
+  tokenLifetimeDays: number;
+  m2mMonthlyQuota: number;
+  requireApiGrants: boolean;
+  /** What is stored; "" where the default applies. */
+  branding: BrandingValues;
+  brandingDefaults: BrandingValues;
+};
+
+export type AccessRequest = {
+  id: string;
+  /** application: an application as itself; delegated: an application acting for its signed-in users. */
+  kind: "user" | "group" | "service" | "application" | "delegated";
+  subjectId: string;
+  subjectLabel: string;
+  /** For a service account or an application: the application asking. */
+  subjectApp: string | null;
+  roleId: string;
+  roleName: string;
+  appKey: string;
+  reason: string;
+  expiresAt: string | null;
+  status: "pending" | "approved" | "denied" | "cancelled";
+  requesterEmail: string | null;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  note: string;
+  mine: boolean;
+  canDecide: boolean;
+};
+export type AccessRequests = { enabled: boolean; mine: AccessRequest[]; inbox: AccessRequest[] };
+export type RequestCatalog = {
+  key: string;
+  name: string;
+  roles: { id: string; name: string; description: string }[];
+}[];
+/** Another application's client that may call this application's API. */
+export type ExternalAccess = {
+  clientId: string;
+  name: string;
+  app: string;
+  kind: "application" | "delegated";
+  permissions: string[];
+};
+/** What an application's clients may call besides its own API. */
+export type ApiAccess = {
+  hasClient: boolean;
+  /** A client without a secret: it acts for its signed-in users only. */
+  public: boolean;
+  clientId: string | null;
+  audience: string;
+  /** What the application may do on its own API as itself. */
+  own: string[];
+  enforced: boolean;
+  tokenUrl: string;
+  access: {
+    clientId: string;
+    client: string;
+    app: string;
+    name: string;
+    kind: "application" | "delegated";
+    permissions: string[];
+  }[];
+};
+
+export type Dashboard = {
+  month: string;
+  quota: number;
+  used: number;
+  projected: number;
+  internal: number;
+  failed: number;
+  tokenLifetimeDays: number;
+  countingSince: string | null;
+  collectedAt: string | null;
+  monthLogins: number;
+  monthFailedLogins: number;
+  monthSignups: number;
+  daily: { day: string; m2m: number; logins: number; failedLogins: number; signups: number }[];
+  topClients: { clientId: string; name: string; count: number; app: string | null; deleted: boolean }[];
+  totals: {
+    users: number;
+    groups: number;
+    roles: number;
+    applications: number;
+    serviceAccounts: number;
+    pendingRequests: number;
+  };
 };

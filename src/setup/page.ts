@@ -7,7 +7,7 @@
  * submitting it needs the Management client secret, which only someone with access to the
  * Cloudflare account could have set, so whoever finds a fresh deployment first cannot claim it.
  */
-import { BRANDING } from "../shared/branding";
+import { branding } from "../shared/branding";
 import { claimNamespaceProblem } from "./auth0-setup";
 import { cleanDomain, sameSecret } from "./plan";
 import { gapsOf, runSetup } from "./runtime";
@@ -28,7 +28,7 @@ const MGMT_SCOPES = [
 function page(title: string, body: string, status = 200) {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · ${esc(BRANDING.appName)}</title><link rel="icon" href="${esc(BRANDING.logoUrl)}">
+<title>${esc(title)} · ${esc(branding().appName)}</title><link rel="icon" href="${esc(branding().logoUrl)}">
 <meta name="robots" content="noindex">
 <style>
 body{font:15px/1.55 system-ui,sans-serif;background:#f4f4f5;color:#18181b;margin:0;padding:32px 16px}
@@ -42,7 +42,7 @@ input{font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:8px 1
 button,.btn{font:inherit;display:inline-block;margin-top:24px;border-radius:6px;padding:9px 18px;border:1px solid #18181b;background:#18181b;color:#fafafa;cursor:pointer;text-decoration:none}
 .error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:10px 12px}
 .ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;border-radius:8px;padding:10px 12px}
-</style></head><body><main><header><img src="${esc(BRANDING.logoUrl)}" alt=""><strong>${esc(BRANDING.appName)}</strong></header>${body}</main></body></html>`,
+</style></head><body><main><header><img src="${esc(branding().logoUrl)}" alt=""><strong>${esc(branding().appName)}</strong></header>${body}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
   );
 }
@@ -50,7 +50,7 @@ button,.btn{font:inherit;display:inline-block;margin-top:24px;border-radius:6px;
 function secretsStep(origin: string) {
   return page(
     "Set up",
-    `<h1>Set up ${esc(BRANDING.appName)}</h1>
+    `<h1>Set up ${esc(branding().appName)}</h1>
 <p>This deployment is not connected to Auth0 yet. Two steps, about five minutes.</p>
 <h2>1. Create an Auth0 Management application</h2>
 <ol>
@@ -73,7 +73,7 @@ type Form = { domain: string; loginDomain: string; claimNamespace: string; admin
 function formStep(origin: string, f: Form, error?: string) {
   return page(
     "Set up",
-    `<h1>Connect ${esc(BRANDING.appName)} to Auth0</h1>
+    `<h1>Connect ${esc(branding().appName)} to Auth0</h1>
 <p>The portal creates what it needs in your Auth0 tenant: its API and permissions, an administrator role, its sign-in clients, a login action and a login page theme. Running this again later is safe.</p>
 ${error ? `<p class="error">${esc(error)}</p>` : ""}
 <form method="post" action="/setup">
@@ -140,14 +140,14 @@ export async function setupPage(request: Request, env: Env): Promise<Response> {
   }
   return page(
     "Ready",
-    `<h1>${esc(BRANDING.appName)} is ready</h1>
+    `<h1>${esc(branding().appName)} is ready</h1>
 <p class="ok">Connected to <code>${esc(domain)}</code>.</p>
 <ol>
 <li>Open the portal and sign in as <strong>${esc(f.adminEmail)}</strong>.</li>
 <li>Press <strong>Become administrator</strong> on the home page.</li>
 <li>Apps read <code>${esc(f.claimNamespace)}groups</code> (and <code>${esc(f.claimNamespace)}permissions</code> for apps made in the portal).</li>
 </ol>
-<a class="btn" href="${esc(origin)}/">Open ${esc(BRANDING.appName)}</a>
+<a class="btn" href="${esc(origin)}/">Open ${esc(branding().appName)}</a>
 <h2>What was set up</h2><pre>${esc(log.join("\n"))}</pre>`,
   );
 }

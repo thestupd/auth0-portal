@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   CheckList,
   cx,
   EmptyState,
@@ -456,12 +457,7 @@ function AddMemberDialog({
         </Field>
       )}
       <label className="flex items-center gap-2 text-sm text-slate-700">
-        <input
-          type="checkbox"
-          className="h-4 w-4 accent-slate-900"
-          checked={asOwner}
-          onChange={(e) => setAsOwner(e.target.checked)}
-        />
+        <Checkbox checked={asOwner} onChange={(e) => setAsOwner(e.target.checked)} />
         Make them an owner of this group
       </label>
       <Field label="End date (optional)" hint="Membership is removed after this day. Useful for contractors.">

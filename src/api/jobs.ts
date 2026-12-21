@@ -8,7 +8,9 @@
  */
 import { and, count, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
-import { type Db, getDb, groupMembers, invites, userRoles } from "../db";
+import { applicationOwners, type Db, getDb, groupMembers, invites, userRoles } from "../db";
+import { pushActivationRules } from "./activation";
+import { applyApiAccessPolicy } from "./api-access";
 import { type Actor, SYSTEM, writeAudit } from "./audit";
 import { Auth0 } from "./auth0";
 import { adoptLinkedId } from "./linking";
@@ -23,6 +25,7 @@ import {
   planUsers,
   reconcileUsers,
 } from "./reconcile";
+import { applyTokenLifetime, collectUsage } from "./usage";
 
 export const HOURLY_CRON = "17 * * * *";
 export const DAILY_CRON = "40 2 * * *";
@@ -118,7 +121,9 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
     db
       .select({ userId: groupMembers.userId })
       .from(groupMembers)
-      .union(db.select({ userId: userRoles.userId }).from(userRoles)),
+      .union(db.select({ userId: userRoles.userId }).from(userRoles))
+      // Owners too, so an owner's id that was linked into another account is adopted below.
+      .union(db.select({ userId: applicationOwners.userId }).from(applicationOwners)),
   ]);
   const ids = new Set(d1Users.map((u) => u.userId));
   // Bulk reads: current roles once per role, metadata 50 users per search call.
@@ -195,12 +200,30 @@ export async function syncAll(db: Db, auth0: Auth0, opts: { force?: boolean; act
 export async function runScheduled(env: Env, cron: string) {
   const db = getDb(env.DB);
   const auth0 = new Auth0(env);
+  // Keeps the login action's copy of the approval rules right, e.g. after its client was made again.
+  await pushActivationRules(db, auth0).catch((e) => console.error(`activation rules not sent to Auth0: ${e}`));
+  const usage = await collectUsage(db, auth0, env).catch((e) => {
+    console.error(`usage not collected: ${e}`);
+    return null;
+  });
+  const lifetimes = await applyTokenLifetime(db, auth0, env).catch((e) => {
+    console.error(`token lifetime not applied: ${e}`);
+    return null;
+  });
+  // Keeps Auth0's API access policies and each application's own grant as the setting says.
+  const apiAccess = await applyApiAccessPolicy(db, auth0, env).catch((e) => {
+    console.error(`API access policy not applied: ${e}`);
+    return null;
+  });
   const expired = await expireAccess(db, auth0);
   const invited = await applyPendingInvites(db, auth0);
   const sync = cron === DAILY_CRON ? await syncAll(db, auth0) : null;
   console.log(
     JSON.stringify({
       job: cron,
+      usage,
+      lifetimes,
+      apiAccess,
       expired,
       invited,
       sync: sync && { applied: sync.applied, drift: sync.drift.length, failed: sync.failed.length },
