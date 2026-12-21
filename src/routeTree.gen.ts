@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuditRouteImport } from './routes/audit'
+import { Route as RequestsRouteImport } from './routes/requests'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ApplicationsIndexRouteImport } from './routes/applications.index'
 import { Route as ApplicationsAppKeyRouteImport } from './routes/applications.$appKey'
@@ -30,6 +31,11 @@ const IndexRoute = IndexRouteImport.update({
 const AuditRoute = AuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RequestsRoute = RequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -87,6 +93,7 @@ const ApplicationsAppKeyRolesRoleIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
   '/groups/$groupId': typeof GroupsGroupIdRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
   '/groups/$groupId': typeof GroupsGroupIdRoute
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/audit': typeof AuditRoute
+  '/requests': typeof RequestsRoute
   '/settings': typeof SettingsRoute
   '/applications/$appKey': typeof ApplicationsAppKeyRoute
   '/groups/$groupId': typeof GroupsGroupIdRoute
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/audit'
+    | '/requests'
     | '/settings'
     | '/applications/$appKey'
     | '/groups/$groupId'
@@ -146,6 +156,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/audit'
+    | '/requests'
     | '/settings'
     | '/applications/$appKey'
     | '/groups/$groupId'
@@ -160,6 +171,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/audit'
+    | '/requests'
     | '/settings'
     | '/applications/$appKey'
     | '/groups/$groupId'
@@ -175,6 +187,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuditRoute: typeof AuditRoute
+  RequestsRoute: typeof RequestsRoute
   SettingsRoute: typeof SettingsRoute
   ApplicationsAppKeyRoute: typeof ApplicationsAppKeyRoute
   GroupsGroupIdRoute: typeof GroupsGroupIdRoute
@@ -201,6 +214,13 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/audit'
       preLoaderRoute: typeof AuditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/requests': {
+      id: '/requests'
+      path: '/requests'
+      fullPath: '/requests'
+      preLoaderRoute: typeof RequestsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -279,6 +299,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuditRoute: AuditRoute,
+  RequestsRoute: RequestsRoute,
   SettingsRoute: SettingsRoute,
   ApplicationsAppKeyRoute: ApplicationsAppKeyRoute,
   GroupsGroupIdRoute: GroupsGroupIdRoute,

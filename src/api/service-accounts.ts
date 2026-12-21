@@ -74,7 +74,7 @@ export async function dropGrantedPermission(auth0: Auth0, audience: string, valu
 }
 
 /** One service account of this application; 404 for any other client (never touch those). */
-async function findAccount(auth0: Auth0, key: string, clientId: string) {
+export async function findAccount(auth0: Auth0, key: string, clientId: string) {
   const client = await auth0
     .call<Client>(
       "GET",
@@ -89,7 +89,7 @@ async function findAccount(auth0: Auth0, key: string, clientId: string) {
   return client;
 }
 
-async function grantOf(auth0: Auth0, audience: string, clientId: string) {
+export async function grantOf(auth0: Auth0, audience: string, clientId: string) {
   const grants = await auth0.all<ClientGrant>(
     `client-grants?audience=${encodeURIComponent(audience)}&client_id=${encodeURIComponent(clientId)}`,
     "client_grants",
@@ -241,6 +241,42 @@ export function serviceAccountRoutes(
     );
     await audit(c, "service-account.rotate-secret", "application", key, { clientId });
     return c.json(credentials(c, clientId, rotated.client_secret, rs.identifier));
+  });
+
+  /**
+   * Service accounts of other applications that may call this one's API: each was given
+   * permissions here through an approved access request (src/api/routes/requests.ts).
+   */
+  route.get("/:key/external-access", guard(P.applicationsRead), async (c) => {
+    const key = c.req.param("key");
+    const auth0 = c.get("auth0");
+    const { rs } = await findApp(auth0, key);
+    const [clients, grants] = await Promise.all([auth0.clients(), auth0.clientGrants(rs.identifier)]);
+    const out = [];
+    for (const g of grants) {
+      const client = clients.find((cl) => cl.client_id === g.client_id);
+      const from = client?.client_metadata?.[SERVICE_ACCOUNT_OF];
+      if (!client || !from || from === key) continue;
+      out.push({ clientId: client.client_id, name: client.name, app: from, permissions: [...g.scope].sort() });
+    }
+    return c.json(out.sort((a, b) => a.name.localeCompare(b.name)));
+  });
+
+  /** Takes another application's service account off this API. Tokens already issued run out on their own. */
+  route.delete("/:key/external-access/:clientId", manage, async (c) => {
+    const key = c.req.param("key");
+    const clientId = c.req.param("clientId");
+    const auth0 = c.get("auth0");
+    const { rs } = await findApp(auth0, key);
+    const grant = await grantOf(auth0, rs.identifier, clientId);
+    const client = (await auth0.clients()).find((cl) => cl.client_id === clientId);
+    const from = client?.client_metadata?.[SERVICE_ACCOUNT_OF];
+    // Only another application's service account: this one's own are managed above.
+    if (!grant || !from || from === key)
+      throw new HTTPException(404, { message: "No such access to this application" });
+    await auth0.call("DELETE", `client-grants/${grant.id}`);
+    await audit(c, "external-access.revoke", "application", key, { clientId, from, permissions: grant.scope });
+    return c.body(null, 204);
   });
 
   route.delete("/:key/service-accounts/:clientId", guard(P.applicationsWrite), async (c) => {

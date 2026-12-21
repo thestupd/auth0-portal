@@ -64,7 +64,7 @@ function Settings() {
       <div className="space-y-6">
         <Card
           title="Self-service"
-          description="What every member may do themselves, without a portal permission. Both are off until you turn them on."
+          description="What every member may do themselves, without a portal permission. All are off until you turn them on."
         >
           <div className="space-y-6">
             <Switch
@@ -101,6 +101,12 @@ function Settings() {
                 />
               </Field>
             </Switch>
+            <Switch
+              checked={form.accessRequests}
+              onChange={(v) => setForm({ ...form, accessRequests: v })}
+              title="Members can request access"
+              hint="Anyone signed in can ask for a role that an application lists as requestable: for themselves, for a group they own, or for a service account of an application they manage. The application's owner approves or denies. Nothing is given without that decision."
+            />
           </div>
         </Card>
 

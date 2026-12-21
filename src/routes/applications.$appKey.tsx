@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Eye, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ServiceAccounts } from "@/components/service-accounts";
+import { ExternalAccess, ServiceAccounts } from "@/components/service-accounts";
 import {
   type Activity,
   ActivityList,
@@ -298,6 +298,8 @@ function AppPage() {
       {!app.builtIn && <AppRoles path={path} appKey={app.key} editable={editable} />}
 
       <ServiceAccounts app={app} />
+
+      {!app.builtIn && <ExternalAccess app={app} />}
 
       {app.client && can(P.usersRead) && <AppActivity path={path} />}
 

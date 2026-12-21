@@ -258,6 +258,8 @@ export type PortalSettings = {
   selfServiceGroups: boolean;
   /** The most self-service groups one member may own. */
   groupLimit: number;
+  /** Members may ask for the roles applications list as requestable. */
+  accessRequests: boolean;
 };
 
 /** Everything off until an administrator turns it on. */
@@ -266,6 +268,7 @@ export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
   applicationLimit: 5,
   selfServiceGroups: false,
   groupLimit: 10,
+  accessRequests: false,
 };
 
 /** Rows of the settings table these are kept in. */
@@ -274,6 +277,7 @@ export const PORTAL_SETTING_KEYS: Record<keyof PortalSettings, string> = {
   applicationLimit: "SELF_SERVICE_APPLICATION_LIMIT",
   selfServiceGroups: "SELF_SERVICE_GROUPS",
   groupLimit: "SELF_SERVICE_GROUP_LIMIT",
+  accessRequests: "ACCESS_REQUESTS",
 };
 
 const LIMIT_MAX = 100;
@@ -291,13 +295,14 @@ export function portalSettingsFrom(stored: Record<string, string | undefined>): 
     applicationLimit: limitFrom(stored[k.applicationLimit], d.applicationLimit),
     selfServiceGroups: stored[k.selfServiceGroups] === "true",
     groupLimit: limitFrom(stored[k.groupLimit], d.groupLimit),
+    accessRequests: stored[k.accessRequests] === "true",
   };
 }
 
 /** A change to the settings from the API: only known keys, switches as booleans, limits 1 to 100. Throws a message. */
 export function parsePortalSettings(body: Record<string, unknown>): Partial<PortalSettings> {
   const out: Partial<PortalSettings> = {};
-  for (const key of ["selfServiceApplications", "selfServiceGroups"] as const) {
+  for (const key of ["selfServiceApplications", "selfServiceGroups", "accessRequests"] as const) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== "boolean") throw new Error(`${key} must be true or false`);
     out[key] = body[key];
@@ -332,6 +337,36 @@ export function selfServiceProblem(input: {
   if (input.owned >= input.limit)
     return `You already own ${input.owned} ${input.what}, the most a member can create (${input.limit})`;
   return null;
+}
+
+// --- access requests ---
+
+/** The most requests one person may have waiting at a time. */
+export const PENDING_REQUEST_LIMIT = 20;
+
+export type RequestKind = "user" | "group" | "service";
+
+/**
+ * Who may decide a request, besides the owner of the role's application: whoever could give the
+ * role directly. For a service account that is applications:write and roles:assign, as for any
+ * change to what a machine may do; for people and groups roles:assign.
+ */
+export function decidesByPermission(kind: RequestKind, has: (permission: string) => boolean): boolean {
+  return kind === "service" ? has("applications:write") && has("roles:assign") : has("roles:assign");
+}
+
+/**
+ * What an approved request gives a service account on the application's API: what it has already
+ * plus the role's permissions of that application (never another application's).
+ */
+export function grantedScopes(
+  current: readonly string[],
+  rolePermissions: readonly { resource_server_identifier: string; permission_name: string }[],
+  audience: string,
+): { scope: string[]; added: string[] } {
+  const wanted = rolePermissions.filter((p) => p.resource_server_identifier === audience).map((p) => p.permission_name);
+  const added = [...new Set(wanted)].filter((p) => !current.includes(p)).sort();
+  return { scope: [...current, ...added], added };
 }
 
 /** Application keys a member cannot register: they read as the portal or the sign-in service itself. */

@@ -14,6 +14,7 @@ import { parsePortalSettings } from "./policy";
 import { portalSettings, saveBranding, savePortalSettings, storedBranding } from "./portal-settings";
 import applications, { listApplications } from "./routes/applications";
 import groups from "./routes/groups";
+import requests from "./routes/requests";
 import roles from "./routes/roles";
 import users, { userAccess } from "./routes/users";
 
@@ -73,6 +74,7 @@ api.get("/me", async (c) => {
     selfService: await portalSettings(c.get("db")).then((s) => ({
       applications: s.selfServiceApplications,
       groups: s.selfServiceGroups,
+      requests: s.accessRequests,
     })),
     launchable,
     canClaimAdmin: await canClaimAdmin(c),
@@ -165,6 +167,7 @@ api.route("/applications", applications);
 api.route("/roles", roles);
 api.route("/users", users);
 api.route("/groups", groups);
+api.route("/requests", requests);
 
 api.get("/audit", requirePermission(P.auditRead), async (c) => {
   const page = Math.max(0, Number(c.req.query("page") ?? 0) || 0);

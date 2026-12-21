@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PORTAL_SETTINGS,
+  decidesByPermission,
   diffRoles,
+  grantedScopes,
   isActive,
   laterExpiry,
   linkProblem,
@@ -293,7 +295,13 @@ describe("portal settings", () => {
         SELF_SERVICE_GROUPS: "yes",
         SELF_SERVICE_GROUP_LIMIT: "0",
       }),
-    ).toEqual({ selfServiceApplications: true, applicationLimit: 3, selfServiceGroups: false, groupLimit: 10 });
+    ).toEqual({
+      selfServiceApplications: true,
+      applicationLimit: 3,
+      selfServiceGroups: false,
+      groupLimit: 10,
+      accessRequests: false,
+    });
   });
 
   it("accept only switches as booleans and limits from 1 to 100", () => {
@@ -322,5 +330,44 @@ describe("selfServiceProblem", () => {
     expect(selfServiceProblem({ ...ok, service: true })).toMatch(/service account/);
     expect(selfServiceProblem({ ...ok, emailVerified: false })).toMatch(/Verify your email/);
     expect(selfServiceProblem({ ...ok, what: "groups", enabled: false })).toMatch(/create groups themselves/);
+  });
+});
+
+describe("access requests", () => {
+  const has =
+    (...held: string[]) =>
+    (p: string) =>
+      held.includes(p);
+
+  it("are off until turned on, and the switch is a boolean", () => {
+    expect(DEFAULT_PORTAL_SETTINGS.accessRequests).toBe(false);
+    expect(portalSettingsFrom({ ACCESS_REQUESTS: "true" }).accessRequests).toBe(true);
+    expect(parsePortalSettings({ accessRequests: true })).toEqual({ accessRequests: true });
+    expect(() => parsePortalSettings({ accessRequests: 1 })).toThrow(/true or false/);
+  });
+
+  it("are decided with roles:assign for people and groups", () => {
+    expect(decidesByPermission("user", has("roles:assign"))).toBe(true);
+    expect(decidesByPermission("group", has("roles:assign"))).toBe(true);
+    expect(decidesByPermission("user", has("applications:write", "roles:write"))).toBe(false);
+  });
+
+  it("need applications:write as well for a service account", () => {
+    expect(decidesByPermission("service", has("roles:assign"))).toBe(false);
+    expect(decidesByPermission("service", has("applications:write"))).toBe(false);
+    expect(decidesByPermission("service", has("applications:write", "roles:assign"))).toBe(true);
+  });
+
+  it("give a service account the role's permissions of that application only, keeping what it has", () => {
+    const role = [
+      { resource_server_identifier: "api://grafana", permission_name: "dashboards:read" },
+      { resource_server_identifier: "api://grafana", permission_name: "access" },
+      { resource_server_identifier: "api://iam-portal", permission_name: "users:write" },
+    ];
+    expect(grantedScopes(["alerts:read", "access"], role, "api://grafana")).toEqual({
+      scope: ["alerts:read", "access", "dashboards:read"],
+      added: ["dashboards:read"],
+    });
+    expect(grantedScopes([], role, "api://wiki")).toEqual({ scope: [], added: [] });
   });
 });

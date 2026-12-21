@@ -210,6 +210,23 @@ export function RoleEditor({ roleId, appKey }: { roleId: string; appKey?: string
                 : "Given by people with the roles:assign permission."
           }
         >
+          {role.app && (
+            <label className="mb-4 flex items-start gap-2 border-b border-slate-100 pb-4 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-slate-900"
+                checked={role.requestable}
+                disabled={!editable || save.isPending}
+                onChange={(e) => save.mutate({ requestable: e.target.checked })}
+              />
+              <span>
+                People can ask for this role
+                <span className="block text-xs text-slate-500">
+                  Listed under Requests when the portal allows access requests. Each request waits for your decision.
+                </span>
+              </span>
+            </label>
+          )}
           <div className="mb-1.5 flex items-center justify-between">
             <p className="text-xs font-medium text-slate-500">Groups</p>
             {role.canGrant && (

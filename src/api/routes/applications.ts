@@ -1,7 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { applicationOwners, groupRoles, roleApplications, userRoles } from "../../db";
+import { accessRequests, applicationOwners, groupRoles, roleApplications, userRoles } from "../../db";
 import {
   ACCESS_PERMISSION,
   AUDIENCE_PREFIX,
@@ -248,6 +248,7 @@ route.delete("/:key", requirePermission(P.applicationsWrite), async (c) => {
       db.delete(groupRoles).where(eq(groupRoles.roleId, roleId)),
       db.delete(userRoles).where(eq(userRoles.roleId, roleId)),
       db.delete(roleApplications).where(eq(roleApplications.roleId, roleId)),
+      db.delete(accessRequests).where(and(eq(accessRequests.roleId, roleId), eq(accessRequests.status, "pending"))),
     ]);
     await auth0.call("DELETE", `roles/${roleId}`).catch(() => null); // already gone in Auth0: fine
   }

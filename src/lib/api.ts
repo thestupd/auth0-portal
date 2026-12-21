@@ -92,7 +92,7 @@ export type Me = UserDetail & {
   /** Keys of the applications this person owns: they manage them, their roles and who gets those. */
   ownedApps: string[];
   /** What the portal's settings let every member do themselves. */
-  selfService: { applications: boolean; groups: boolean };
+  selfService: { applications: boolean; groups: boolean; requests: boolean };
   launchable: { key: string; name: string; description: string; launchUrl: string }[];
   canClaimAdmin: boolean;
 };
@@ -179,6 +179,8 @@ export type RoleDetail = {
   description: string;
   /** The application the role belongs to; null for a combination role. */
   app: string | null;
+  /** Listed for members to ask for. */
+  requestable: boolean;
   /** Whether the caller may rename it, change its permissions and delete it. */
   canEdit: boolean;
   /** Whether the caller may give it to groups and users. */
@@ -251,7 +253,38 @@ export type PortalSettings = {
   applicationLimit: number;
   selfServiceGroups: boolean;
   groupLimit: number;
+  accessRequests: boolean;
   /** What is stored; "" where the default applies. */
   branding: BrandingValues;
   brandingDefaults: BrandingValues;
 };
+
+export type AccessRequest = {
+  id: string;
+  kind: "user" | "group" | "service";
+  subjectId: string;
+  subjectLabel: string;
+  /** For a service account: the application it belongs to. */
+  subjectApp: string | null;
+  roleId: string;
+  roleName: string;
+  appKey: string;
+  reason: string;
+  expiresAt: string | null;
+  status: "pending" | "approved" | "denied" | "cancelled";
+  requesterEmail: string | null;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  note: string;
+  mine: boolean;
+  canDecide: boolean;
+};
+export type AccessRequests = { enabled: boolean; mine: AccessRequest[]; inbox: AccessRequest[] };
+export type RequestCatalog = {
+  key: string;
+  name: string;
+  roles: { id: string; name: string; description: string }[];
+}[];
+/** Another application's service account that may call this application's API. */
+export type ExternalAccess = { clientId: string; name: string; app: string; permissions: string[] };

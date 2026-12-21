@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
-import { applicationOwners, groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
+import { accessRequests, applicationOwners, groupMembers, groupRoles, groups, invites, userRoles } from "../../db";
 import { P } from "../../shared/permissions";
 import { audit } from "../audit";
 import type { LogEvent } from "../auth0";
@@ -262,6 +262,8 @@ route.post("/:id/offboard", requirePermission(P.usersWrite, P.rolesAssign), asyn
       .delete(applicationOwners)
       .where(eq(applicationOwners.userId, id))
       .returning({ appKey: applicationOwners.appKey }),
+    // What they asked for and never got an answer to.
+    db.delete(accessRequests).where(and(eq(accessRequests.requesterId, id), eq(accessRequests.status, "pending"))),
   ]);
   const invited = user.email
     ? await db
