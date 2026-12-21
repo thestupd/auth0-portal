@@ -22,6 +22,7 @@ import { type SiteBranding, setSiteBranding, useSiteBranding } from "@/lib/brand
 import { ownsAnApp, useMe } from "@/lib/me";
 import { BRANDING } from "@/shared/branding";
 import { P, type PortalPermission } from "@/shared/permissions";
+import { VERSION } from "@/shared/version";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -225,6 +226,9 @@ function Sidebar() {
           <span className="font-semibold text-slate-900">{appName}</span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">{items.map((n) => link(n))}</nav>
+        <p className="px-5 pb-2 text-xs text-slate-400" title="The version of this site">
+          Version {VERSION}
+        </p>
         {me && (
           <div className="flex items-center gap-2.5 border-t border-slate-200 px-4 py-3">
             <Avatar src={me.picture} label={me.email ?? "?"} />
@@ -249,6 +253,7 @@ function Sidebar() {
         <div className="flex items-center justify-between px-4 py-3">
           <span className="flex items-center gap-2 font-semibold text-slate-900">
             <Logo className="h-5 w-5" /> {appName}
+            <span className="text-xs font-normal text-slate-400">{VERSION}</span>
           </span>
           <button
             type="button"

@@ -5,6 +5,7 @@ import { auditLog, type Db, invites } from "../db";
 import { gapsOf, reapplyIfStale, settingsChanged } from "../setup/runtime";
 import { BRANDING, branding, parseBranding } from "../shared/branding";
 import { P } from "../shared/permissions";
+import { VERSION } from "../shared/version";
 import { pushActivationRules } from "./activation";
 import { actorOf, audit } from "./audit";
 import { CLAIM_ACTION, canClaimAdmin, claimAdmin } from "./bootstrap";
@@ -31,8 +32,9 @@ api.onError((err, c) => {
 /** Public: what the browser needs to start sign-in, or that the deployment still needs /setup. */
 api.get("/config", async (c) => {
   const { appName, logoUrl } = branding();
-  if ((await gapsOf(c.env)).length) return c.json({ setup: true, branding: { appName, logoUrl } });
+  if ((await gapsOf(c.env)).length) return c.json({ setup: true, version: VERSION, branding: { appName, logoUrl } });
   return c.json({
+    version: VERSION,
     branding: { appName, logoUrl },
     domain: c.env.AUTH0_LOGIN_DOMAIN,
     clientId: c.env.AUTH0_SPA_CLIENT_ID,

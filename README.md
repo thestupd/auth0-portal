@@ -233,6 +233,9 @@ What the design relies on, and what it leaves to you.
 
 Report a vulnerability as [SECURITY.md](SECURITY.md) says.
 
+The version a deployment runs is at the foot of the sidebar and in `GET /api/config` (`version`), which needs
+no sign-in.
+
 ## Service accounts
 
 For scripts, CI and services that call an application's API without a person. Each application page has a
