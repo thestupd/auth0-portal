@@ -107,7 +107,7 @@ export function ServiceAccounts({ app }: { app: Application }) {
       description={
         retired ? (
           <>
-            Service accounts are retired: {app.name} now calls as itself, with the permissions under API access. These
+            Service accounts are retired: an application calls as itself, with the permissions under API access. These
             keep working until you delete them. Move each caller to the application's own client id and secret, then
             delete its account.
           </>
