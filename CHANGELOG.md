@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/thestupd/auth0-portal/compare/v0.7.0...v0.7.1) (2026-12-21)
+
+
+### Bug fixes
+
+* accept portal tokens only from the portal's own clients ([#23](https://github.com/thestupd/auth0-portal/issues/23)) ([fcda7ef](https://github.com/thestupd/auth0-portal/commit/fcda7ef79aec5dc15d82fe4a923b180ac3b9dc7d))
+
 ## [0.7.0](https://github.com/thestupd/auth0-portal/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
